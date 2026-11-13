@@ -63,6 +63,7 @@ import {
 import { getTrackedSkripsiIds } from "../lib/storage";
 import { cn } from "../lib/cn";
 import { Card, CardHeader } from "../components/ui/Card";
+import { Callout } from "../components/ui/Callout";
 import { StatCard } from "../components/ui/StatCard";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
@@ -106,8 +107,8 @@ interface QuickAction {
 const QUICK_ACTIONS: Record<Role, QuickAction[]> = {
   mahasiswa: [
     {
-      title: "Ajukan Skripsi",
-      description: "Buat pengajuan baru dan unggah PDF.",
+      title: "Pengajuan Skripsi",
+      description: "Pantau status, sampul, dan revisi pengajuan.",
       to: "/pengajuan",
       icon: FilePlus2,
       tone: "bi",
@@ -658,14 +659,11 @@ export default function DashboardPage() {
                       tone="sa"
                       icon={<Sprout className="size-3.5" />}
                     />
-                    <div className="flex items-start gap-2 rounded-input border border-amber-200/70 bg-amber-50/70 px-3 py-2.5">
-                      <Sparkles className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                      <p className="text-[11px] leading-relaxed text-amber-800/90">
-                        {unset > 0
-                          ? `${formatNumber(unset)} mahasiswa belum memilih peminatan. Lengkapi melalui menu Data Mahasiswa.`
-                          : "Seluruh mahasiswa sudah memiliki peminatan. Data siap dipakai untuk pemetaan prodi."}
-                      </p>
-                    </div>
+                    <Callout variant="warning" icon={Sparkles}>
+                      {unset > 0
+                        ? `${formatNumber(unset)} mahasiswa belum memilih peminatan. Lengkapi melalui menu Data Mahasiswa.`
+                        : "Seluruh mahasiswa sudah memiliki peminatan. Data siap dipakai untuk pemetaan prodi."}
+                    </Callout>
                   </div>
                 )}
               </Card>
@@ -751,10 +749,10 @@ function StudentHero({
             <Button
               variant="gold"
               size="md"
-              icon={<FilePlus2 />}
+              icon={<FileText />}
               onClick={() => navigate("/pengajuan")}
             >
-              Ajukan skripsi
+              Lihat Pengajuan Saya
             </Button>
             <Link
               to="/repository"
@@ -1559,12 +1557,22 @@ function KaprodiVerification({
         </div>
 
         {error ? (
-          <div className="mt-3 flex flex-col items-start gap-2 rounded-input border border-coral-200 bg-coral-50/80 px-3 py-2 text-[11px] text-coral-700 sm:flex-row sm:items-center sm:justify-between">
-            <p>{error}</p>
-            <Button variant="secondary" size="sm" icon={<RefreshCw />} onClick={onRefresh}>
-              Coba lagi
-            </Button>
-          </div>
+          <Callout
+            variant="danger"
+            className="mt-3"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<RefreshCw />}
+                onClick={onRefresh}
+              >
+                Coba lagi
+              </Button>
+            }
+          >
+            {error}
+          </Callout>
         ) : null}
       </div>
 
@@ -1715,11 +1723,10 @@ function KaprodiVerification({
               className="w-fit"
             />
           ) : (
-            <div className="flex items-start gap-2 rounded-input border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-700">
-              <FileText className="mt-0.5 size-3.5 shrink-0" />
-              Pengajuan ini belum memiliki berkas PDF. Pertimbangkan kondisi tersebut
-              sebelum memberi keputusan.
-            </div>
+            <Callout variant="warning" icon={FileText}>
+              Pengajuan ini belum memiliki berkas PDF. Pertimbangkan kondisi
+              tersebut sebelum memberi keputusan.
+            </Callout>
           )}
         </div>
       </ConfirmDialog>
@@ -2346,11 +2353,20 @@ function ErrorBanner({
   onRetry: () => void;
 }) {
   return (
-    <div className="flex flex-col items-start gap-3 rounded-card border border-coral-200 bg-coral-50/80 px-4 py-3 text-xs text-coral-700 sm:flex-row sm:items-center sm:justify-between">
-      <p className="font-medium">{message}</p>
-      <Button variant="secondary" size="sm" icon={<RefreshCw />} onClick={onRetry}>
-        Coba lagi
-      </Button>
-    </div>
+    <Callout
+      variant="danger"
+      action={
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<RefreshCw />}
+          onClick={onRetry}
+        >
+          Coba lagi
+        </Button>
+      }
+    >
+      {message}
+    </Callout>
   );
 }

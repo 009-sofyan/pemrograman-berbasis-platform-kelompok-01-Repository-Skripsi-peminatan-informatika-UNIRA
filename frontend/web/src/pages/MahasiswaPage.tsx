@@ -36,6 +36,7 @@ import { formatDate, formatNumber, getAngkatan } from "../lib/format";
 import { cn } from "../lib/cn";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Card } from "../components/ui/Card";
+import { Callout } from "../components/ui/Callout";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Avatar } from "../components/ui/Avatar";
@@ -843,17 +844,14 @@ export default function MahasiswaPage() {
         </div>
       </Card>
 
-      <div className="flex items-start gap-3 rounded-card border border-bi-100 bg-bi-50/60 px-4 py-3.5">
-        <Download className="mt-0.5 size-4 shrink-0 text-bi-600" />
-        <p className="text-[11px] leading-relaxed text-bi-800/80">
-          <span className="font-bold text-bi-900">Tips:</span> pencarian memakai
-          NIM, nama, email, atau program studi. Angkatan dihitung otomatis dari dua
-          digit pertama NIM (contoh 24520017 → 2024). Pada tab dokumen, tombol
-          <span className="font-semibold"> Periksa </span>
-          membuka ringkasan kelengkapan berkas; keputusan verifikasi tetap menjadi
-          kewenangan Kaprodi.
-        </p>
-      </div>
+      <Callout variant="info" icon={Download}>
+        <span className="font-bold">Tips:</span> pencarian memakai NIM, nama,
+        email, atau program studi. Angkatan dihitung otomatis dari dua digit
+        pertama NIM (contoh 24520017 → 2024). Pada tab dokumen, tombol
+        <span className="font-semibold"> Periksa </span>
+        membuka ringkasan kelengkapan berkas; keputusan verifikasi tetap menjadi
+        kewenangan Kaprodi.
+      </Callout>
 
       <MahasiswaFormModal
         open={formOpen}
@@ -881,14 +879,11 @@ export default function MahasiswaPage() {
         loading={deleting}
       >
         <div className="space-y-3">
-          <div className="flex items-start gap-2 rounded-input border border-coral-200 bg-coral-50 px-3.5 py-3 text-[11px] leading-relaxed text-coral-700">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            <span>
-              Tindakan ini menghapus{" "}
-              <strong>data akademik, akun login, dan seluruh skripsi</strong>{" "}
-              mahasiswa tersebut secara permanen. Riwayat tidak dapat dikembalikan.
-            </span>
-          </div>
+          <Callout variant="danger" icon={AlertTriangle}>
+            Tindakan ini menghapus{" "}
+            <strong>data akademik, akun login, dan seluruh skripsi</strong>{" "}
+            mahasiswa tersebut secara permanen. Riwayat tidak dapat dikembalikan.
+          </Callout>
           <p className="text-xs leading-relaxed text-ink-soft">
             Gunakan opsi edit jika hanya ingin memperbarui NIM, program studi, atau
             peminatan.
@@ -1098,16 +1093,15 @@ function VerifyDocumentDialog({
           </dl>
 
           {target.fileUrl ? (
-            <div className="flex items-start gap-2 rounded-input border border-sa-200 bg-sa-50/70 px-3 py-2.5 text-[11px] text-sa-800">
-              <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
-              Dokumen PDF tersedia dan dapat diperiksa sebelum diteruskan ke Kaprodi.
-            </div>
+            <Callout variant="success" icon={CheckCircle2}>
+              Dokumen PDF tersedia dan dapat diperiksa sebelum diteruskan ke
+              Kaprodi.
+            </Callout>
           ) : (
-            <div className="flex items-start gap-2 rounded-input border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-[11px] text-amber-800">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            <Callout variant="warning" icon={AlertTriangle}>
               Pengajuan belum memiliki berkas PDF. Ingatkan mahasiswa untuk
               melengkapinya sebelum diverifikasi.
-            </div>
+            </Callout>
           )}
 
           <p className="flex items-start gap-2 text-[10px] leading-relaxed text-ink-faint">

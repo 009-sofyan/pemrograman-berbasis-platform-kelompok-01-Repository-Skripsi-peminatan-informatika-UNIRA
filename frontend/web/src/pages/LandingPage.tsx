@@ -46,6 +46,7 @@ import { skripsiService } from "../services/skripsiService";
 import { BI, CURRENT_YEAR, SA } from "../constants";
 import type { PemetaanAngkatan, Skripsi } from "../types";
 import { formatDate, formatNumber, percent } from "../lib/format";
+import { mediaUrl } from "../lib/media";
 import { cn } from "../lib/cn";
 import { Logo } from "../components/layout/Logo";
 import { Avatar } from "../components/ui/Avatar";
@@ -195,8 +196,7 @@ export default function LandingPage() {
       if (!keyword) return true;
       return (
         item.judul.toLowerCase().includes(keyword) ||
-        (item.namaMahasiswa ?? "").toLowerCase().includes(keyword) ||
-        item.nim.toLowerCase().includes(keyword)
+        (item.namaMahasiswa ?? "").toLowerCase().includes(keyword)
       );
     });
     return sortSkripsi(result, order);
@@ -1345,7 +1345,7 @@ export default function LandingPage() {
         title={selected?.judul}
         description={
           selected
-            ? `${selected.namaMahasiswa ?? "Mahasiswa Informatika"} · NIM ${selected.nim} · ${selected.tahun}`
+            ? `${selected.namaMahasiswa ?? "Mahasiswa Informatika"} · ${selected.programStudi || "Informatika"} · ${selected.tahun}`
             : undefined
         }
         size="lg"
@@ -1370,13 +1370,18 @@ export default function LandingPage() {
                 <Badge tone="slate">{selected.programStudi}</Badge>
               </div>
               <div className="mt-4 flex items-center gap-2.5 rounded-input border border-navy-50 bg-canvas-soft/60 p-3">
-                <Avatar name={selected.namaMahasiswa ?? "Mahasiswa"} size="sm" />
+                <Avatar
+                  name={selected.namaMahasiswa ?? "Mahasiswa"}
+                  src={mediaUrl(selected.avatarUrl)}
+                  size="sm"
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-bold text-ink">
                     {selected.namaMahasiswa ?? "Mahasiswa Informatika"}
                   </p>
                   <p className="text-[10px] text-ink-faint">
-                    NIM {selected.nim} · {formatDate(selected.createdAt)}
+                    {selected.programStudi || "Informatika"} ·{" "}
+                    {formatDate(selected.createdAt)}
                   </p>
                 </div>
               </div>

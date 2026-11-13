@@ -26,10 +26,17 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useApiQuery } from "../hooks/useApiQuery";
 import { skripsiService } from "../services/skripsiService";
 import { CURRENT_YEAR } from "../constants";
-import type { Skripsi, SkripsiDetailResponse } from "../types";
-import { getApiErrorMessage } from "../lib/errors";
-import { cacheCoverFile, resolveCover } from "../lib/cover";
-import { removeCoverTemp } from "../lib/coverCache";
+import type {
+  MySkripsiResponse,
+  Skripsi,
+  SkripsiDetailResponse,
+} from "../types";
+import {
+  getApiErrorData,
+  getApiErrorMessage,
+  getApiErrorStatus,
+} from "../lib/errors";
+import { resolveCover } from "../lib/cover";
 import { formatDate, formatNumber, truncate } from "../lib/format";
 import {
   getTrackedSkripsiIds,
@@ -38,6 +45,7 @@ import {
 } from "../lib/storage";
 import { Card, CardHeader } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
+import { Callout } from "../components/ui/Callout";
 import { Input, Textarea } from "../components/ui/Input";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Modal } from "../components/ui/Modal";
@@ -49,6 +57,11 @@ import { PageHeader } from "../components/ui/PageHeader";
 import { cn } from "../lib/cn";
 import { SkripsiPdfButton } from "../components/skripsi/SkripsiPdfButton";
 import { CoverUploadField } from "../components/skripsi/CoverUploadField";
+import {
+  StatusPengajuanCard,
+  StatusPengajuanSkeleton,
+} from "../components/skripsi/StatusPengajuanCard";
+import { RevisiPengajuanPanel } from "../components/skripsi/RevisiPengajuanPanel";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -73,6 +86,12 @@ type LastCreated = {
   message?: string;
 };
 
+type ConflictResponse = {
+  message?: string;
+  existingId?: number;
+  status?: string;
+};
+
 export default function PengajuanPage() {
   useDocumentTitle("Pengajuan Skripsi");
   const { user } = useAuth();
@@ -91,6 +110,7 @@ export default function PengajuanPage() {
   const [progress, setProgress] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [lastCreated, setLastCreated] = useState<LastCreated | null>(null);
+  const [revisionOpen, setRevisionOpen] = useState(false);
 
   const [trackedVersion, setTrackedVersion] = useState(0);
   const [trackInput, setTrackInput] = useState("");
@@ -124,16 +144,60 @@ export default function PengajuanPage() {
     [trackedVersion, user?.id],
   );
 
+  const myQuery = useApiQuery<MySkripsiResponse>(
+    () => skripsiService.getMine(),
+    [user?.id],
+    { enabled: Boolean(user) },
+  );
+
   const tracked = trackedQuery.data ?? [];
+  const mySkripsi = myQuery.data?.data ?? null;
+  const myErrorDetail = getApiErrorData<{ detail?: unknown }>(
+    myQuery.rawError,
+  );
+  const statusErrorDescription =
+    myQuery.error && typeof myErrorDetail?.detail === "string"
+      ? `${myQuery.error} ${myErrorDetail.detail}`
+      : myQuery.error;
+  const draftRecord = mySkripsi?.status === "draft" ? mySkripsi : null;
+  const activeSkripsi =
+    mySkripsi && mySkripsi.status !== "draft" ? mySkripsi : null;
+  const hasStoredFile = Boolean(draftRecord?.fileUrl);
   const yearNumber = Number(tahun);
   const yearValid =
     Number.isInteger(yearNumber) && yearNumber >= 1900 && yearNumber <= CURRENT_YEAR;
 
+  const syncMine = async () => {
+    try {
+      const response = await skripsiService.getMine();
+      myQuery.setData(response);
+    } catch {
+      myQuery.refetch();
+    }
+  };
+
   const step = useMemo(() => {
     if (judul.trim().length < 5) return 1;
-    if (!file) return 2;
+    if (!file && !hasStoredFile) return 2;
     return 3;
-  }, [judul, file]);
+  }, [judul, file, hasStoredFile]);
+
+  const draftId = draftRecord?.id ?? null;
+
+  useEffect(() => {
+    if (!draftRecord) return;
+    setJudul(draftRecord.judul);
+    setAbstrak(draftRecord.abstrak ?? "");
+    setTahun(String(draftRecord.tahun));
+    setFile(null);
+    setCoverFile(null);
+    setFileError(null);
+    setErrors({});
+    setSubmitNow(true);
+    // Prefill hanya saat draft yang sedang diedit berganti, bukan setiap
+    // refetch, agar ketikan pengguna tidak tertimpa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftId]);
 
   if (!user) return null;
 
@@ -171,8 +235,25 @@ export default function PengajuanPage() {
     setSubmitNow(true);
   };
 
+  const handleReset = () => {
+    if (draftRecord) {
+      setJudul(draftRecord.judul);
+      setAbstrak(draftRecord.abstrak ?? "");
+      setTahun(String(draftRecord.tahun));
+      setFile(null);
+      setCoverFile(null);
+      setFileError(null);
+      setErrors({});
+      setSubmitNow(true);
+      return;
+    }
+    resetForm();
+  };
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
+
     const nextErrors: { judul?: string; tahun?: string; file?: string } = {};
 
     if (!judul.trim()) {
@@ -187,7 +268,7 @@ export default function PengajuanPage() {
       nextErrors.tahun = `Tahun harus antara 1900 dan ${CURRENT_YEAR}.`;
     }
 
-    if (submitNow && !file) {
+    if (submitNow && !file && !hasStoredFile) {
       nextErrors.file = "Unggah berkas PDF sebelum mengajukan skripsi.";
     }
 
@@ -197,78 +278,129 @@ export default function PengajuanPage() {
 
     setSubmitting(true);
     setProgress(file ? 0 : null);
-    let newId: number | null = null;
+    let targetId: number | null = draftRecord?.id ?? null;
+    let createdNow = false;
+    let metadataSaved = false;
     let uploaded = false;
     let submitted = false;
     let coverUploadFailed = false;
-    let coverCached = false;
 
     try {
-      const created = await skripsiService.create({
-        judul: judul.trim(),
-        ...(abstrak.trim() ? { abstrak: abstrak.trim() } : {}),
-        tahun: yearNumber,
-      });
-      newId = created.id;
-      trackSkripsiId(user.id, created.id);
+      if (draftRecord) {
+        await skripsiService.update(draftRecord.id, {
+          judul: judul.trim(),
+          abstrak: abstrak.trim(),
+          tahun: yearNumber,
+        });
+        metadataSaved = true;
+      } else {
+        const created = await skripsiService.create({
+          judul: judul.trim(),
+          ...(abstrak.trim() ? { abstrak: abstrak.trim() } : {}),
+          tahun: yearNumber,
+        });
+        targetId = created.id;
+        createdNow = true;
+        metadataSaved = true;
+      }
 
-      if (file) {
-        await skripsiService.uploadFile(created.id, file, setProgress);
+      if (file && targetId) {
+        await skripsiService.uploadFile(targetId, file, setProgress);
         uploaded = true;
       }
 
-      if (coverFile) {
+      if (coverFile && targetId) {
         try {
-          await skripsiService.uploadCover(created.id, coverFile);
-          removeCoverTemp(created.id);
+          await skripsiService.uploadCover(targetId, coverFile);
         } catch {
           coverUploadFailed = true;
-          coverCached = await cacheCoverFile(created.id, coverFile);
         }
       }
 
-      if (submitNow) {
-        await skripsiService.submit(created.id);
+      if (submitNow && targetId) {
+        await skripsiService.submit(targetId);
         submitted = true;
       }
 
-      setTrackedVersion((value) => value + 1);
-      setLastCreated({
-        id: created.id,
-        outcome: submitted ? "submitted" : "draft",
-      });
-      toast.success(
-        submitted ? "Pengajuan berhasil dikirim" : "Draft berhasil disimpan",
-        submitted
-          ? "Skripsi masuk ke antrean verifikasi Kaprodi."
-          : "Kamu dapat melengkapi dan mengajukannya dari daftar di bawah.",
-      );
-      if (coverUploadFailed) {
-        toast.warning(
-          coverCached ? "Cover disimpan sementara" : "Cover gagal disimpan",
-          coverCached
-            ? "Upload ke server gagal. Sampul tetap tampil di perangkat ini."
-            : "Sampul tidak dapat disimpan. Coba unggah ulang dari halaman pengajuan.",
-        );
-      }
-      resetForm();
-    } catch (err) {
-      const message = getApiErrorMessage(err);
-      if (newId) {
-        trackSkripsiId(user.id, newId);
+      if (targetId) {
+        trackSkripsiId(user.id, targetId);
         setTrackedVersion((value) => value + 1);
         setLastCreated({
-          id: newId,
-          outcome: uploaded ? "draft" : "needs-upload",
+          id: targetId,
+          outcome: submitted ? "submitted" : "draft",
+        });
+      }
+
+      toast.success(
+        submitted
+          ? "Pengajuan berhasil dikirim"
+          : createdNow
+            ? "Draft berhasil disimpan"
+            : "Draft diperbarui",
+        submitted
+          ? "Skripsi masuk ke antrean verifikasi Kaprodi."
+          : "Kamu dapat melengkapi dan mengajukannya dari formulir ini.",
+      );
+
+      if (coverUploadFailed) {
+        toast.toast({
+          title: submitted
+            ? "Skripsi terkirim, tetapi sampul gagal diunggah. Coba lagi dari halaman pengajuan"
+            : "Draft tersimpan, tetapi sampul gagal diunggah. Coba lagi dari halaman pengajuan",
+          variant: "warning",
+          duration: 2700,
+        });
+      }
+
+      if (createdNow) resetForm();
+      await syncMine();
+    } catch (err) {
+      const statusCode = getApiErrorStatus(err);
+
+      if (statusCode === 409 && !targetId) {
+        const conflict = getApiErrorData<ConflictResponse>(err);
+        toast.warning(
+          "Kamu sudah memiliki pengajuan",
+          conflict?.message ??
+            "Lanjutkan pengajuan yang sudah ada. Kamu tidak dapat membuat pengajuan baru saat ini.",
+        );
+        setTrackedVersion((value) => value + 1);
+        await syncMine();
+        return;
+      }
+
+      const message = getApiErrorMessage(err);
+
+      if (targetId && metadataSaved) {
+        const hasFileNow = uploaded || hasStoredFile;
+        trackSkripsiId(user.id, targetId);
+        setTrackedVersion((value) => value + 1);
+        setLastCreated({
+          id: targetId,
+          outcome: hasFileNow ? "draft" : "needs-upload",
           message,
         });
         toast.warning(
-          uploaded ? "Draft tersimpan" : "Draft tersimpan, berkas belum terunggah",
+          hasFileNow
+            ? "Draft tersimpan"
+            : "Draft tersimpan, berkas belum terunggah",
           message,
         );
-        resetForm();
+        if (coverUploadFailed) {
+          toast.toast({
+            title:
+              "Sampul gagal diunggah. Coba lagi dari halaman pengajuan",
+            variant: "warning",
+            duration: 2700,
+          });
+        }
+        if (createdNow) resetForm();
+        await syncMine();
       } else {
-        toast.error("Pengajuan gagal", message);
+        toast.error(
+          targetId ? "Gagal memperbarui draft" : "Pengajuan gagal",
+          message,
+        );
       }
     } finally {
       setSubmitting(false);
@@ -327,8 +459,10 @@ export default function PengajuanPage() {
       await skripsiService.remove(deleteTarget.id);
       untrackSkripsiId(user.id, deleteTarget.id);
       setTrackedVersion((value) => value + 1);
+      if (lastCreated?.id === deleteTarget.id) setLastCreated(null);
       toast.success("Draft dihapus", "Data skripsi berhasil dihapus dari repository.");
       setDeleteTarget(null);
+      await syncMine();
     } catch (err) {
       toast.error("Gagal menghapus", getApiErrorMessage(err));
     } finally {
@@ -339,38 +473,41 @@ export default function PengajuanPage() {
   const lastCreatedMeta = lastCreated
     ? {
         submitted: {
+          variant: "success" as const,
           icon: CheckCircle2,
           title: "Pengajuan terkirim",
           description: "Skripsi kamu sudah masuk ke antrean verifikasi Kaprodi.",
-          className: "border-mint-200 bg-mint-50/80 text-mint-700",
-          iconClass: "bg-mint-100 text-mint-600",
         },
         draft: {
+          variant: "info" as const,
           icon: FileText,
           title: "Draft tersimpan",
-          description: "Lengkapi berkas dan ajukan dari daftar pengajuan di bawah.",
-          className: "border-primary-200 bg-primary-50/80 text-primary-700",
-          iconClass: "bg-primary-100 text-primary-600",
+          description: "Lengkapi berkas dan ajukan melalui formulir draft di bawah.",
         },
         "needs-upload": {
+          variant: "warning" as const,
           icon: Info,
           title: "Draft tersimpan, berkas belum terunggah",
           description:
             lastCreated.message ??
-            "Buka daftar pengajuan di bawah untuk mengunggah PDF.",
-          className: "border-amber-200 bg-amber-50/80 text-amber-700",
-          iconClass: "bg-amber-100 text-amber-600",
+            "Lengkapi berkas PDF melalui formulir draft di bawah.",
         },
       }[lastCreated.outcome]
     : null;
-  const LastCreatedIcon = lastCreatedMeta?.icon;
+  const pageDescription = myQuery.error
+    ? "Status pengajuan belum dapat dipastikan. Muat ulang sebelum membuat pengajuan baru."
+    : activeSkripsi
+      ? "Pantau status pengajuan aktif, kelola sampul, dan tindak lanjuti catatan Kaprodi dari satu tempat."
+      : draftRecord
+        ? "Draft kamu tersimpan di server. Perbarui data, unggah berkas PDF, lalu ajukan untuk diverifikasi Kaprodi."
+        : "Isi informasi skripsi, unggah berkas PDF, lalu ajukan untuk diverifikasi Kaprodi. Draft dapat disimpan terlebih dahulu.";
 
   return (
     <div className="space-y-5">
       <PageHeader
         eyebrow="Ajukan karya ilmiah"
         title="Pengajuan Skripsi"
-        description="Isi informasi skripsi, unggah berkas PDF, lalu ajukan untuk diverifikasi Kaprodi. Draft dapat disimpan terlebih dahulu."
+        description={pageDescription}
         icon={<FilePlus2 className="size-3" />}
         actions={
           <Button
@@ -384,58 +521,106 @@ export default function PengajuanPage() {
       />
 
       {lastCreated && lastCreatedMeta ? (
-        <div
-          className={cn(
-            "flex flex-col gap-3 rounded-2xl border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between",
-            lastCreatedMeta.className,
-          )}
+        <Callout
+          variant={lastCreatedMeta.variant}
+          icon={lastCreatedMeta.icon}
+          title={`${lastCreatedMeta.title} · ID #${lastCreated.id}`}
+          action={
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Eye />}
+                onClick={() => navigate(`/repository/${lastCreated.id}`)}
+              >
+                Lihat detail
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setLastCreated(null)}
+              >
+                Tutup
+              </Button>
+            </>
+          }
         >
-          <div className="flex items-start gap-3">
-            <span
-              className={cn(
-                "grid size-9 shrink-0 place-items-center rounded-xl",
-                lastCreatedMeta.iconClass,
-              )}
-            >
-              {LastCreatedIcon ? <LastCreatedIcon className="size-4" /> : null}
-            </span>
-            <div>
-              <p className="text-xs font-bold">
-                {lastCreatedMeta.title} · ID #{lastCreated.id}
-              </p>
-              <p className="mt-0.5 text-[11px] leading-relaxed opacity-80">
-                {lastCreatedMeta.description}
-              </p>
-            </div>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<Eye />}
-              onClick={() => navigate(`/repository/${lastCreated.id}`)}
-            >
-              Lihat detail
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setLastCreated(null)}
-            >
-              Tutup
-            </Button>
-          </div>
-        </div>
+          {lastCreatedMeta.description}
+        </Callout>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[1.55fr_0.45fr]">
-        <Card>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <CardHeader
-              title="Formulir pengajuan"
-              description="Data akan dicatat atas nama akun mahasiswa yang sedang masuk."
-              icon={<FilePlus2 className="size-5" />}
-            />
+      {myQuery.loading && !myQuery.data ? (
+        <StatusPengajuanSkeleton />
+      ) : myQuery.error ? (
+        <Card className="mx-auto w-full max-w-[960px]">
+          <EmptyState
+            compact
+            title="Gagal memuat status pengajuan"
+            description={statusErrorDescription ?? "Status pengajuan tidak dapat dimuat."}
+            action={
+              <Button
+                variant="secondary"
+                icon={<RefreshCw />}
+                onClick={myQuery.refetch}
+              >
+                Coba lagi
+              </Button>
+            }
+          />
+        </Card>
+      ) : activeSkripsi ? (
+        <StatusPengajuanCard
+          skripsi={activeSkripsi}
+          onRefresh={() => void syncMine()}
+          onRevise={() => setRevisionOpen(true)}
+        />
+      ) : (
+        <>
+          {draftRecord ? (
+            <Callout
+              variant="warning"
+              icon={FileText}
+              className="mx-auto w-full max-w-[960px] sm:items-center"
+              title={`Draft ditemukan · ID #${draftRecord.id}`}
+              action={
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RefreshCw />}
+                    onClick={() => void syncMine()}
+                  >
+                    Muat ulang
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Trash2 />}
+                    onClick={() => setDeleteTarget(draftRecord)}
+                  >
+                    Hapus draft
+                  </Button>
+                </>
+              }
+            >
+              Formulir di bawah sudah terisi dari draft yang tersimpan di server.
+              Kamu tidak dapat membuat pengajuan baru sampai draft ini diajukan
+              atau dihapus.
+            </Callout>
+          ) : null}
+
+          <div className="grid gap-4 xl:grid-cols-[1.55fr_0.45fr]">
+            <Card>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <CardHeader
+                  title={draftRecord ? "Lanjutkan draft" : "Formulir pengajuan"}
+                  description={
+                    draftRecord
+                      ? "Perubahan akan disimpan pada draft yang sama, bukan membuat pengajuan baru."
+                      : "Data akan dicatat atas nama akun mahasiswa yang sedang masuk."
+                  }
+                  icon={<FilePlus2 className="size-5" />}
+                />
             <div className="flex shrink-0 items-center gap-1.5">
               {[
                 { number: 1, label: "Informasi" },
@@ -525,13 +710,19 @@ export default function PengajuanPage() {
               </div>
             </div>
 
-            <CoverUploadField file={coverFile} onChange={setCoverFile} disabled={submitting} />
+            <CoverUploadField
+              file={coverFile}
+              onChange={setCoverFile}
+              existingUrl={draftRecord ? resolveCover(draftRecord) : null}
+              disabled={submitting}
+            />
 
             {coverFile ? (
-              <p className="rounded-xl border border-amber-100 bg-amber-50/70 px-3 py-2 text-[10px] leading-relaxed text-amber-800/90">
-                Sampul akan diunggah ke server setelah data skripsi dibuat. Jika
-                upload gagal, sampul disimpan sementara di perangkat ini.
-              </p>
+              <Callout variant="warning">
+                {draftRecord
+                  ? "Sampul baru akan diunggah ke server saat kamu menyimpan perubahan. Jika gagal, perubahan data tetap tersimpan dan sampul dapat diunggah ulang dari halaman ini."
+                  : "Sampul akan diunggah ke server setelah data skripsi dibuat. Jika unggahan sampul gagal, data skripsi tetap tersimpan dan sampul dapat diunggah ulang dari halaman ini."}
+              </Callout>
             ) : null}
 
             <div>
@@ -564,6 +755,49 @@ export default function PengajuanPage() {
                   >
                     <X className="size-4" />
                   </button>
+                </div>
+              ) : hasStoredFile ? (
+                <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-center">
+                  <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-white/[0.05] text-cyan-200 ring-1 ring-white/10">
+                    <FileText className="size-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="truncate text-xs font-bold text-ink"
+                      title={draftRecord?.pdfFileName ?? undefined}
+                    >
+                      {draftRecord?.pdfFileName ?? "Berkas PDF sudah tersimpan"}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">
+                      {draftRecord?.pdfSize
+                        ? `${formatFileSize(draftRecord.pdfSize)} · `
+                        : ""}
+                      Sudah tersimpan di server
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={<UploadCloud />}
+                      onClick={() =>
+                        document.getElementById("pengajuan-file")?.click()
+                      }
+                    >
+                      Ganti PDF
+                    </Button>
+                    {draftRecord?.fileUrl ? (
+                      <SkripsiPdfButton
+                        id={draftRecord.id}
+                        title={draftRecord.judul}
+                        mode="open"
+                        variant="ghost"
+                        size="sm"
+                        label="Lihat"
+                      />
+                    ) : null}
+                  </div>
                 </div>
               ) : (
                 <div
@@ -610,13 +844,19 @@ export default function PengajuanPage() {
                 <div>
                   <p className="text-xs font-bold text-ink">
                     {submitNow
-                      ? "Ajukan setelah disimpan"
-                      : "Simpan sebagai draft"}
+                      ? draftRecord
+                        ? "Perbarui lalu ajukan"
+                        : "Ajukan setelah disimpan"
+                      : draftRecord
+                        ? "Simpan perubahan draft"
+                        : "Simpan sebagai draft"}
                   </p>
                   <p className="mt-0.5 text-[10px] leading-relaxed text-ink-soft">
                     {submitNow
                       ? "Skripsi langsung masuk ke antrean verifikasi Kaprodi."
-                      : "Kamu bisa melengkapi dan mengajukan nanti dari daftar."}
+                      : draftRecord
+                        ? "Perubahan disimpan pada draft yang sama dan dapat diajukan nanti."
+                        : "Kamu bisa melengkapi dan mengajukan nanti dari formulir ini."}
                   </p>
                 </div>
               </div>
@@ -648,7 +888,7 @@ export default function PengajuanPage() {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={resetForm}
+                  onClick={handleReset}
                   disabled={submitting}
                 >
                   Reset
@@ -662,9 +902,13 @@ export default function PengajuanPage() {
                     ? progress !== null
                       ? `Mengunggah ${progress}%`
                       : "Memproses…"
-                    : submitNow
-                      ? "Ajukan skripsi"
-                      : "Simpan draft"}
+                    : draftRecord
+                      ? submitNow
+                        ? "Perbarui & ajukan"
+                        : "Simpan perubahan"
+                      : submitNow
+                        ? "Ajukan skripsi"
+                        : "Simpan draft"}
                 </Button>
               </div>
             </div>
@@ -733,16 +977,15 @@ export default function PengajuanPage() {
                 </li>
               ))}
             </ul>
-            <div className="mt-4 rounded-xl border border-amber-100 bg-amber-50/70 p-3">
-              <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-amber-700">
-                <Info className="size-3" />
-                Belum terdaftar?
-              </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-amber-800/80">
-                Jika muncul pesan “Data mahasiswa belum terdaftar”, hubungi Tendik
-                untuk melengkapi NIM dan program studi akunmu.
-              </p>
-            </div>
+            <Callout
+              variant="warning"
+              icon={Info}
+              className="mt-4"
+              title="Belum terdaftar?"
+            >
+              Jika muncul pesan “Data mahasiswa belum terdaftar”, hubungi Tendik
+              untuk melengkapi NIM dan program studi akunmu.
+            </Callout>
           </Card>
 
           <Card>
@@ -783,7 +1026,8 @@ export default function PengajuanPage() {
         </div>
       </div>
 
-      <Card padded={false}>
+      {!myQuery.error && !mySkripsi ? (
+        <Card padded={false}>
         <div className="p-5 pb-3 sm:p-6 sm:pb-3">
           <CardHeader
             title="Pengajuan dari perangkat ini"
@@ -991,7 +1235,10 @@ export default function PengajuanPage() {
             </>
           )}
         </div>
-      </Card>
+        </Card>
+      ) : null}
+        </>
+      )}
 
       <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-primary-100 bg-gradient-to-r from-primary-50/80 via-white to-mint-50/60 px-5 py-4 sm:flex-row sm:items-center">
         <div className="flex items-start gap-3">
@@ -1040,6 +1287,16 @@ export default function PengajuanPage() {
         confirmLabel="Hapus skripsi"
         tone="danger"
         loading={deleting}
+      />
+
+      <RevisiPengajuanPanel
+        open={revisionOpen}
+        skripsi={activeSkripsi}
+        onClose={() => setRevisionOpen(false)}
+        onSuccess={() => {
+          void syncMine();
+          setTrackedVersion((value) => value + 1);
+        }}
       />
     </div>
   );
@@ -1129,33 +1386,27 @@ function EditSkripsiModal({
       });
 
       let coverUploadFailed = false;
-      let coverCached = false;
 
       if (coverFile) {
         try {
           await skripsiService.uploadCover(target.id, coverFile);
-          removeCoverTemp(target.id);
         } catch {
           coverUploadFailed = true;
-          coverCached = await cacheCoverFile(target.id, coverFile);
         }
       }
 
       toast.success(
         "Skripsi diperbarui",
         coverUploadFailed
-          ? coverCached
-            ? "Perubahan tersimpan. Cover disimpan sementara di perangkat ini."
-            : "Perubahan tersimpan, tetapi cover gagal disimpan."
+          ? "Perubahan tersimpan, tetapi sampul gagal diunggah."
           : "Perubahan berhasil disimpan.",
       );
       if (coverUploadFailed) {
-        toast.warning(
-          coverCached ? "Cover disimpan sementara" : "Cover gagal disimpan",
-          coverCached
-            ? "Upload ke server gagal. Sampul tetap tampil di perangkat ini."
-            : "Sampul tidak dapat disimpan. Coba unggah ulang.",
-        );
+        toast.toast({
+          title: "Sampul gagal diunggah. Coba lagi dari halaman pengajuan",
+          variant: "warning",
+          duration: 2700,
+        });
       }
       onSaved();
       onClose();
@@ -1176,7 +1427,6 @@ function EditSkripsiModal({
       if (target.coverUrl || target.cover_url) {
         await skripsiService.removeCover(target.id);
       }
-      removeCoverTemp(target.id);
       toast.success(
         "Cover dihapus",
         "Sampul skripsi kembali memakai cover otomatis.",
@@ -1214,9 +1464,7 @@ function EditSkripsiModal({
     >
       <div className="space-y-4">
         {error ? (
-          <div className="rounded-xl border border-coral-200 bg-coral-50 px-3.5 py-2.5 text-xs text-coral-700">
-            {error}
-          </div>
+          <Callout variant="danger">{error}</Callout>
         ) : null}
         <Input
           label="Judul skripsi"
@@ -1250,10 +1498,11 @@ function EditSkripsiModal({
           disabled={saving || removingCover}
         />
         {coverFile ? (
-          <p className="rounded-xl border border-amber-100 bg-amber-50/70 px-3 py-2 text-[10px] leading-relaxed text-amber-800/90">
-            Sampul baru akan dikirim ke server saat kamu menyimpan perubahan. Jika
-            gagal, sampul disimpan sementara di perangkat ini.
-          </p>
+          <Callout variant="warning">
+            Sampul baru akan dikirim ke server saat kamu menyimpan perubahan.
+            Jika gagal, perubahan lain tetap tersimpan dan sampul dapat diunggah
+            ulang dari halaman pengajuan.
+          </Callout>
         ) : null}
       </div>
     </Modal>
@@ -1348,9 +1597,7 @@ function UploadBerkasModal({
     >
       <div className="space-y-4">
         {error ? (
-          <div className="rounded-xl border border-coral-200 bg-coral-50 px-3.5 py-2.5 text-xs text-coral-700">
-            {error}
-          </div>
+          <Callout variant="danger">{error}</Callout>
         ) : null}
         <input
           ref={inputRef}

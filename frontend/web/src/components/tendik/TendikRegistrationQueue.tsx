@@ -22,6 +22,7 @@ import { formatDate } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { tendikService } from "../../services/tendikService";
 import { Avatar } from "../ui/Avatar";
+import { Callout } from "../ui/Callout";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
@@ -458,9 +459,9 @@ export function TendikRegistrationQueue() {
                 </dl>
 
                 {item.status === "REJECTED" && item.rejectReason ? (
-                  <p className="mt-2 rounded-input border border-rose-400/20 bg-rose-400/[0.06] px-2.5 py-2 text-[10px] leading-relaxed text-rose-200">
+                  <Callout variant="danger" className="mt-2">
                     Alasan: {item.rejectReason}
-                  </p>
+                  </Callout>
                 ) : null}
 
                 {item.status === "PENDING_VERIFICATION" ? (
@@ -610,9 +611,7 @@ function ApproveRegistrationModal({
       {target ? (
         <div className="space-y-4">
           {error ? (
-            <div className="rounded-input border border-rose-400/25 bg-rose-400/[0.08] px-3.5 py-2.5 text-xs text-rose-200">
-              {error}
-            </div>
+            <Callout variant="danger">{error}</Callout>
           ) : null}
 
           <div className="flex items-center gap-3 rounded-input border border-white/10 bg-white/[0.04] p-3.5">
@@ -625,10 +624,10 @@ function ApproveRegistrationModal({
             </div>
           </div>
 
-          <div className="rounded-input border border-amber-300/20 bg-amber-400/[0.06] px-3.5 py-3 text-[11px] leading-relaxed text-amber-100">
+          <Callout variant="warning">
             Data di bawah akan menjadi NIM dan program studi resmi mahasiswa.
             Pastikan sudah sesuai dengan data akademik.
-          </div>
+          </Callout>
 
           <Input
             label="NIM"

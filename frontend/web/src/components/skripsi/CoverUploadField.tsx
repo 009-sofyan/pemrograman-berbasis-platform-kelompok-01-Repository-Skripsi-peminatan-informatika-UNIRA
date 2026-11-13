@@ -6,11 +6,16 @@ import {
 } from "react";
 import { ImagePlus, RefreshCw, Trash2, UploadCloud } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { resolveFileUrl } from "../../lib/files";
+import { mediaUrl } from "../../lib/media";
 
 const MAX_COVER_SIZE = 2 * 1024 * 1024;
 const MAX_COVER_DIMENSION = 1200;
-const ALLOWED_MIME = new Set(["image/jpeg", "image/jpg", "image/png"]);
+const ALLOWED_MIME = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
 
 function formatCoverSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -26,10 +31,10 @@ function formatCoverSize(bytes: number): string {
 
 function validateCover(file: File): string | null {
   const hasMime = ALLOWED_MIME.has(file.type);
-  const hasExtension = /\.(?:jpe?g|png)$/i.test(file.name);
+  const hasExtension = /\.(?:jpe?g|png|webp)$/i.test(file.name);
 
   if (!hasMime || !hasExtension) {
-    return "Format harus JPG atau PNG";
+    return "Format harus JPG, PNG, atau WEBP";
   }
 
   if (file.size > MAX_COVER_SIZE) {
@@ -141,10 +146,9 @@ export function CoverUploadField({
     };
   }, [file]);
 
-  const existingPreview = existingUrl ? resolveFileUrl(existingUrl) : null;
+  const existingPreview = existingUrl ? mediaUrl(existingUrl) : null;
   const shownPreview = previewUrl ?? existingPreview;
   const showingExisting = !previewUrl && Boolean(existingPreview);
-  const showingCached = showingExisting && Boolean(existingPreview?.startsWith("data:"));
 
   const pickFile = async (nextFile: File | null) => {
     setError(null);
@@ -191,13 +195,15 @@ export function CoverUploadField({
             Opsional
           </span>
         </p>
-        <p className="text-[10px] text-ink-faint">JPG/PNG · maks 2 MB · rasio 3:4</p>
+        <p className="text-[10px] text-ink-faint">
+          JPG/PNG/WEBP · maks 2 MB · rasio 3:4
+        </p>
       </div>
 
       <input
         ref={inputRef}
         type="file"
-        accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
         className="sr-only"
         disabled={disabled}
         onChange={(event) => {
@@ -218,7 +224,7 @@ export function CoverUploadField({
               className="size-full object-cover"
             />
             <span className="absolute inset-x-0 bottom-0 bg-navy-950/70 px-1.5 py-1 text-center text-[8px] font-bold uppercase tracking-[0.12em] text-white/80">
-              {showingExisting ? (showingCached ? "Sementara" : "Saat ini") : "Pratinjau"}
+              {showingExisting ? "Saat ini" : "Pratinjau"}
             </span>
           </div>
 
@@ -231,9 +237,7 @@ export function CoverUploadField({
                 ? `${formatCoverSize(file.size)} · ${
                     optimizing ? "Mengoptimalkan…" : optimized ? "Dioptimalkan otomatis" : "Siap diunggah"
                   }`
-                : showingCached
-                  ? "Sampul sementara di perangkat ini. Unggah ulang agar tersimpan permanen."
-                  : "Pilih file baru untuk mengganti sampul."}
+                : "Pilih file baru untuk mengganti sampul."}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
@@ -315,7 +319,7 @@ export function CoverUploadField({
           </p>
           <p className="mt-1 flex items-center justify-center gap-1 text-[10px] text-ink-soft">
             <ImagePlus className="size-3" />
-            Hanya JPG/PNG, maksimal 2 MB
+            Hanya JPG/PNG/WEBP, maksimal 2 MB
           </p>
         </div>
       )}

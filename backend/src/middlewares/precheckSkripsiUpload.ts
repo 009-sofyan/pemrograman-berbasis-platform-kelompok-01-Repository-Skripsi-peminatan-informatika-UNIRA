@@ -4,12 +4,9 @@ import { db } from "../db/index.js";
 import { mahasiswa } from "../db/mahasiswa.js";
 import { skripsi } from "../db/skripsi.js";
 import type { AuthRequest } from "./authMiddleware.js";
+import type { SkripsiStatus } from "../constants/skripsiStatus.js";
 
-export type SkripsiStatus =
-    | "draft"
-    | "diajukan"
-    | "disetujui"
-    | "ditolak";
+export type { SkripsiStatus };
 
 export interface SkripsiUploadContext {
     id: number;

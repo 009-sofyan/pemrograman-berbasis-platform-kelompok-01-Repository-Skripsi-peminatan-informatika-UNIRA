@@ -1,6 +1,7 @@
 import { api } from "../lib/api";
 import type {
   AuthResponse,
+  AvatarResponse,
   LoginPayload,
   ProfileResponse,
   RegisterPayload,
@@ -20,6 +21,18 @@ export const authService = {
 
   async me(): Promise<ProfileResponse> {
     const { data } = await api.get<ProfileResponse>("/auth/me");
+    return data;
+  },
+
+  async uploadAvatar(file: File): Promise<AvatarResponse> {
+    const formData = new FormData();
+    formData.append("avatar", file);
+    const { data } = await api.post<AvatarResponse>("/users/avatar", formData);
+    return data;
+  },
+
+  async deleteAvatar(): Promise<AvatarResponse> {
+    const { data } = await api.delete<AvatarResponse>("/users/avatar");
     return data;
   },
 };

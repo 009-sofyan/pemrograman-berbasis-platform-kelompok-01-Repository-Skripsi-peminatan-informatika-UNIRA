@@ -10,6 +10,7 @@ import { validateBody, validateParams } from "../validation/validate.js";
 import {
   emptyBodySchema,
   idParamSchema,
+  rejectSkripsiSchema,
 } from "../validation/schemas.js";
 
 const router = Router();
@@ -33,7 +34,7 @@ router.patch(
   authMiddleware,
   allowRoles("kaprodi"),
   validateParams(idParamSchema),
-  validateBody(emptyBodySchema),
+  validateBody(rejectSkripsiSchema),
   rejectSkripsi
 );
 

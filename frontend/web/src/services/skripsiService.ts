@@ -3,6 +3,9 @@ import { API_BASE_URL } from "../lib/files";
 import type {
   CreateSkripsiPayload,
   CreateSkripsiResponse,
+  MySkripsiResponse,
+  ReviseSkripsiPayload,
+  ReviseSkripsiResponse,
   SimpleMessageResponse,
   SkripsiCoverResponse,
   SkripsiDetailResponse,
@@ -46,8 +49,24 @@ export const skripsiService = {
     return data;
   },
 
+  async getMine(): Promise<MySkripsiResponse> {
+    const { data } = await api.get<MySkripsiResponse>("/skripsi/saya");
+    return data;
+  },
+
   async create(payload: CreateSkripsiPayload): Promise<CreateSkripsiResponse> {
     const { data } = await api.post<CreateSkripsiResponse>("/skripsi", payload);
+    return data;
+  },
+
+  async revise(
+    id: number,
+    payload: ReviseSkripsiPayload,
+  ): Promise<ReviseSkripsiResponse> {
+    const { data } = await api.patch<ReviseSkripsiResponse>(
+      `/skripsi/${id}/revisi`,
+      payload,
+    );
     return data;
   },
 

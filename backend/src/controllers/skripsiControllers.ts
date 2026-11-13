@@ -1,9 +1,15 @@
 import type { Response } from "express";
 import { eq, desc, and, like, or, inArray } from "drizzle-orm";
+import { alias } from "drizzle-orm/mysql-core";
 import { db } from "../db/index.js";
 import { skripsi } from "../db/skripsi.js";
 import { mahasiswa } from "../db/mahasiswa.js";
 import { users } from "../db/users.js";
+import {
+    isSkripsiStatus,
+    skripsiStatusPriority,
+    type SkripsiStatus,
+} from "../constants/skripsiStatus.js";
 import type { AuthRequest } from "../middlewares/authMiddleware";
 import type { SkripsiUploadContext } from "../middlewares/precheckSkripsiUpload.js";
 import fs from "node:fs";
@@ -13,13 +19,16 @@ import {
     deleteUploadedTempFile,
     resolveStoredSkripsiPath,
     storedSkripsiFileExists,
-    toPublicCoverUrl,
+    toPublicAvatarUrl,
     toSkripsiDownloadUrl,
     toStoredSkripsiFileUrl,
 } from "../utils/uploads.js";
+import {
+    serializeCoverUrl,
+    serializeSkripsi,
+} from "../utils/skripsiSerializer.js";
 
 type UserRole = NonNullable<AuthRequest["user"]>["role"];
-type SkripsiStatus = "draft" | "diajukan" | "disetujui" | "ditolak";
 
 const PDF_SIGNATURE = Buffer.from("%PDF-", "ascii");
 
@@ -49,7 +58,9 @@ async function hasPdfMagicBytes(filePath: string): Promise<boolean> {
  * begitu tidak ada karakter kontrol, kutip, slash, atau newline yang bisa
  * menyusup ke header Content-Disposition.
  */
-function slugifySkripsiTitle(value: string): string {
+function slugifySkripsiTitle(value: string | null | undefined): string {
+    if (typeof value !== "string") return "skripsi";
+
     const slug = value
         .normalize("NFKD")
         .replace(/[\u0300-\u036f]/g, "")
@@ -62,7 +73,10 @@ function slugifySkripsiTitle(value: string): string {
     return slug || "skripsi";
 }
 
-function pdfDownloadFileName(id: number, judul: string): string {
+function pdfDownloadFileName(
+    id: number,
+    judul: string | null | undefined
+): string {
     return `${slugifySkripsiTitle(judul)}-${id}.pdf`;
 }
 
@@ -122,6 +136,44 @@ async function resolveSkripsiPdfFile(data: {
         filePath,
         fileName: pdfDownloadFileName(data.id, data.judul),
     };
+}
+
+async function getSkripsiPdfMetadata(data: {
+    id: number;
+    judul: string | null;
+    fileUrl: string | null;
+}): Promise<{ pdfFileName: string | null; pdfSize: number | null }> {
+    if (!data.fileUrl) {
+        return { pdfFileName: null, pdfSize: null };
+    }
+
+    const filePath = resolveStoredSkripsiPath(data.fileUrl);
+
+    if (!filePath) {
+        return { pdfFileName: null, pdfSize: null };
+    }
+
+    try {
+        const stat = await fs.promises.stat(filePath);
+
+        if (!stat.isFile()) {
+            return { pdfFileName: null, pdfSize: null };
+        }
+
+        return {
+            pdfFileName: pdfDownloadFileName(data.id, data.judul),
+            pdfSize: stat.size,
+        };
+    } catch (error) {
+        // Metadata berkas tidak boleh menggagalkan kartu status. File bisa
+        // hilang, terkunci, atau tidak dapat diakses karena izin OS.
+        console.warn(
+            `[GET /api/skripsi/saya] Metadata PDF skripsi #${data.id} tidak tersedia:`,
+            error
+        );
+
+        return { pdfFileName: null, pdfSize: null };
+    }
 }
 
 function sendSkripsiPdf(
@@ -248,18 +300,71 @@ export async function createSkripsi(
                 message: "Data mahasiswa belum terdaftar",
             });
         }
-        const [result] = await db
-            .insert(skripsi)
-            .values({
-                mahasiswaId: dataMahasiswa.id,
-                judul: judul.trim(),
-                abstrak: typeof abstrak === "string" ? abstrak.trim() : null,
-                tahun: Number(tahun),
+
+        const outcome = await db.transaction(async (tx) => {
+            // Kunci baris mahasiswa membuat dua request create bersamaan
+            // diproses berurutan sehingga tidak bisa sama-sama lolos.
+            await tx
+                .select({ id: mahasiswa.id })
+                .from(mahasiswa)
+                .where(eq(mahasiswa.id, dataMahasiswa.id))
+                .limit(1)
+                .for("update");
+
+            const [existing] = await tx
+                .select({
+                    id: skripsi.id,
+                    status: skripsi.status,
+                })
+                .from(skripsi)
+                .where(eq(skripsi.mahasiswaId, dataMahasiswa.id))
+                .orderBy(desc(skripsi.id))
+                .limit(1);
+
+            if (existing) {
+                return { kind: "conflict" as const, existing };
+            }
+
+            const [result] = await tx
+                .insert(skripsi)
+                .values({
+                    mahasiswaId: dataMahasiswa.id,
+                    judul: judul.trim(),
+                    abstrak:
+                        typeof abstrak === "string"
+                            ? abstrak.trim()
+                            : null,
+                    tahun: Number(tahun),
+                });
+
+            return {
+                kind: "created" as const,
+                id: result.insertId,
+            };
+        });
+
+        if (outcome.kind === "conflict") {
+            const { existing } = outcome;
+            const message =
+                existing.status === "diajukan"
+                    ? "Kamu masih memiliki pengajuan yang sedang diverifikasi. Tunggu keputusan Kaprodi sebelum mengajukan skripsi lain."
+                    : existing.status === "disetujui"
+                      ? "Kamu sudah memiliki skripsi yang disetujui dan tidak dapat mengajukan skripsi lain."
+                      : existing.status === "ditolak"
+                        ? "Pengajuan skripsimu ditolak. Gunakan tombol Perbaiki dan Ajukan Revisi pada pengajuan tersebut."
+                        : "Kamu masih memiliki draft skripsi. Lanjutkan draft tersebut daripada membuat pengajuan baru.";
+
+            return res.status(409).json({
+                message,
+                existingId: existing.id,
+                status: existing.status,
             });
+        }
+
         return res.status(201).json({
             message: "Skripsi berhasil ditambahkan",
-            id: result.insertId,
-            coverUrl: null,
+            id: outcome.id,
+            coverUrl: serializeCoverUrl(null),
         });
     } catch (error) {
         console.log("Gagal menambahkan skripsi:", error);
@@ -353,12 +458,15 @@ export async function getSkripsi(
         nim: mahasiswa.nim,
         programStudi: mahasiswa.programStudi,
         peminatan: mahasiswa.peminatan,
+        namaMahasiswa: users.nama,
+        avatarUrl: users.avatarUrl,
       })
       .from(skripsi)
       .innerJoin(
         mahasiswa,
         eq(skripsi.mahasiswaId, mahasiswa.id)
-      );
+      )
+      .innerJoin(users, eq(mahasiswa.userId, users.id));
 
     const rows = await (
       conditions.length > 0
@@ -367,17 +475,16 @@ export async function getSkripsi(
     ).orderBy(desc(skripsi.createdAt));
 
     const data = rows.map((item) => ({
-      ...item,
-      fileUrl:
-        canAccessSkripsi(
-          user.role,
-          viewerMahasiswaId,
-          item.mahasiswaId,
-          item.status
-        ) && item.fileUrl
-          ? toSkripsiDownloadUrl(item.id)
-          : null,
-      coverUrl: toPublicCoverUrl(item.coverUrl),
+      ...serializeSkripsi(item, {
+        includeDownloadUrl:
+          canAccessSkripsi(
+            user.role,
+            viewerMahasiswaId,
+            item.mahasiswaId,
+            item.status
+          ) && Boolean(item.fileUrl),
+      }),
+      avatarUrl: toPublicAvatarUrl(item.avatarUrl),
     }));
 
     return res.status(200).json({
@@ -392,6 +499,317 @@ export async function getSkripsi(
       message: "Terjadi kesalahan pada server",
     });
   }
+}
+
+interface MySkripsiRowBase {
+    id: number;
+    status: string;
+}
+
+interface MySkripsiSelectRow extends MySkripsiRowBase {
+    judul: string;
+    abstrak: string | null;
+    tahun: number;
+    fileUrl: string | null;
+    coverUrl: string | null;
+    rejectReason: string | null;
+    reviewedAt: Date | null;
+    submittedAt: Date | null;
+    createdAt: Date | null;
+    mahasiswaId: number;
+    nim: string;
+    programStudi: string;
+    peminatan: string | null;
+    namaMahasiswa: string;
+    avatarUrl: string | null;
+    reviewerName: string | null;
+}
+
+let reviewColumnsAvailable: boolean | null = null;
+
+function getErrorChain(error: unknown): Record<string, unknown>[] {
+    const records: Record<string, unknown>[] = [];
+    let current: unknown = error;
+
+    for (let depth = 0; depth < 6; depth += 1) {
+        if (typeof current !== "object" || current === null) break;
+
+        const record = current as Record<string, unknown>;
+        records.push(record);
+
+        current = record.cause;
+    }
+
+    return records;
+}
+
+function getErrorValue(
+    records: Record<string, unknown>[],
+    key: string
+): unknown {
+    for (const record of records) {
+        if (record[key] !== undefined && record[key] !== null) {
+            return record[key];
+        }
+    }
+
+    return undefined;
+}
+
+function isMissingReviewColumnError(error: unknown): boolean {
+    return getErrorChain(error).some((record) => {
+        if (record.code !== "ER_BAD_FIELD_ERROR") return false;
+
+        const detail = [record.sqlMessage, record.message]
+            .filter((value): value is string => typeof value === "string")
+            .join(" ");
+
+        return /reject_reason|reviewed_by|reviewed_at|submitted_at/i.test(
+            detail
+        );
+    });
+}
+
+function logMySkripsiError(error: unknown): void {
+    const records = getErrorChain(error);
+    const code = getErrorValue(records, "code");
+    const errno = getErrorValue(records, "errno");
+    const sqlState = getErrorValue(records, "sqlState");
+    const sqlMessage = getErrorValue(records, "sqlMessage");
+
+    console.error("[GET /api/skripsi/saya] Gagal memuat status pengajuan", {
+        code: typeof code === "string" ? code : undefined,
+        errno: typeof errno === "number" ? errno : undefined,
+        sqlState: typeof sqlState === "string" ? sqlState : undefined,
+        sqlMessage:
+            typeof sqlMessage === "string" ? sqlMessage : undefined,
+        message: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+    });
+}
+
+function mySkripsiErrorDetail(error: unknown): string {
+    const records = getErrorChain(error);
+    const code = getErrorValue(records, "code");
+
+    if (isMissingReviewColumnError(error)) {
+        return "Struktur database pengajuan belum lengkap. Hubungi admin untuk menjalankan migrasi.";
+    }
+
+    if (code === "ER_NO_SUCH_TABLE") {
+        return "Tabel pengajuan belum tersedia di database.";
+    }
+
+    if (
+        code === "ECONNREFUSED" ||
+        code === "PROTOCOL_CONNECTION_LOST"
+    ) {
+        return "Database pengajuan tidak dapat dihubungi.";
+    }
+
+    return "Status pengajuan tidak dapat dimuat saat ini.";
+}
+
+/**
+ * Satu mahasiswa bisa memiliki beberapa baris lama. Pilih yang paling
+ * relevan tanpa melempar error: disetujui lebih dulu, lalu diajukan,
+ * ditolak, draft, dan terakhir yang paling baru.
+ */
+function pickActiveMySkripsi<T extends MySkripsiRowBase>(
+    rows: T[]
+): T | undefined {
+    return [...rows].sort(
+        (a, b) =>
+            skripsiStatusPriority(a.status) -
+                skripsiStatusPriority(b.status) || b.id - a.id
+    )[0];
+}
+
+async function selectMySkripsiRows(
+    mahasiswaId: number
+): Promise<MySkripsiSelectRow[]> {
+    const reviewer = alias(users, "reviewer");
+
+    return db
+        .select({
+            id: skripsi.id,
+            judul: skripsi.judul,
+            abstrak: skripsi.abstrak,
+            tahun: skripsi.tahun,
+            fileUrl: skripsi.fileUrl,
+            coverUrl: skripsi.coverUrl,
+            status: skripsi.status,
+            rejectReason: skripsi.rejectReason,
+            reviewedAt: skripsi.reviewedAt,
+            submittedAt: skripsi.submittedAt,
+            createdAt: skripsi.createdAt,
+            mahasiswaId: mahasiswa.id,
+            nim: mahasiswa.nim,
+            programStudi: mahasiswa.programStudi,
+            peminatan: mahasiswa.peminatan,
+            namaMahasiswa: users.nama,
+            avatarUrl: users.avatarUrl,
+            reviewerName: reviewer.nama,
+        })
+        .from(skripsi)
+        .innerJoin(
+            mahasiswa,
+            eq(skripsi.mahasiswaId, mahasiswa.id)
+        )
+        .innerJoin(users, eq(mahasiswa.userId, users.id))
+        .leftJoin(reviewer, eq(skripsi.reviewedBy, reviewer.id))
+        .where(eq(skripsi.mahasiswaId, mahasiswaId))
+        .orderBy(desc(skripsi.id));
+}
+
+/**
+ * Fallback untuk database lama yang belum menjalankan migrasi kolom review.
+ * Status inti tetap dapat ditampilkan; metadata review dikosongkan.
+ */
+async function selectMySkripsiRowsWithoutReview(
+    mahasiswaId: number
+): Promise<MySkripsiSelectRow[]> {
+    const rows = await db
+        .select({
+            id: skripsi.id,
+            judul: skripsi.judul,
+            abstrak: skripsi.abstrak,
+            tahun: skripsi.tahun,
+            fileUrl: skripsi.fileUrl,
+            coverUrl: skripsi.coverUrl,
+            status: skripsi.status,
+            createdAt: skripsi.createdAt,
+            mahasiswaId: mahasiswa.id,
+            nim: mahasiswa.nim,
+            programStudi: mahasiswa.programStudi,
+            peminatan: mahasiswa.peminatan,
+            namaMahasiswa: users.nama,
+            avatarUrl: users.avatarUrl,
+        })
+        .from(skripsi)
+        .innerJoin(
+            mahasiswa,
+            eq(skripsi.mahasiswaId, mahasiswa.id)
+        )
+        .innerJoin(users, eq(mahasiswa.userId, users.id))
+        .where(eq(skripsi.mahasiswaId, mahasiswaId))
+        .orderBy(desc(skripsi.id));
+
+    return rows.map((row) => ({
+        ...row,
+        rejectReason: null,
+        reviewedAt: null,
+        submittedAt: null,
+        reviewerName: null,
+    }));
+}
+
+async function getMySkripsiRows(
+    mahasiswaId: number
+): Promise<MySkripsiSelectRow[]> {
+    if (reviewColumnsAvailable === false) {
+        return selectMySkripsiRowsWithoutReview(mahasiswaId);
+    }
+
+    try {
+        const rows = await selectMySkripsiRows(mahasiswaId);
+        reviewColumnsAvailable = true;
+        return rows;
+    } catch (error) {
+        if (!isMissingReviewColumnError(error)) throw error;
+
+        reviewColumnsAvailable = false;
+        console.warn(
+            "[GET /api/skripsi/saya] Kolom review belum ada di database; " +
+                "memakai data status minimal. Jalankan migrasi " +
+                "0004_classy_iron_lad.sql melalui npm run db:migrate."
+        );
+
+        return selectMySkripsiRowsWithoutReview(mahasiswaId);
+    }
+}
+
+/**
+ * Ringkasan pengajuan milik mahasiswa yang sedang masuk. Endpoint ini menjadi
+ * sumber tunggal untuk kartu status di halaman Pengajuan sehingga status
+ * tidak bergantung pada daftar ID yang tersimpan di perangkat.
+ */
+export async function getMySkripsi(
+    req: AuthRequest,
+    res: Response
+) {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Autentikasi diperlukan",
+            });
+        }
+
+        if (req.user.role !== "mahasiswa") {
+            return res.status(403).json({
+                message: "Fitur ini hanya tersedia untuk mahasiswa",
+            });
+        }
+
+        const [dataMahasiswa] = await db
+            .select({ id: mahasiswa.id })
+            .from(mahasiswa)
+            .where(eq(mahasiswa.userId, req.user.id))
+            .limit(1);
+
+        if (!dataMahasiswa) {
+            return res.status(404).json({
+                message: "Data mahasiswa belum terdaftar",
+            });
+        }
+
+        const rows = await getMySkripsiRows(dataMahasiswa.id);
+        const data = pickActiveMySkripsi(rows);
+
+        if (!data) {
+            return res.status(200).json({
+                message: "Belum ada pengajuan skripsi",
+                data: null,
+            });
+        }
+
+        if (!isSkripsiStatus(data.status)) {
+            console.warn(
+                `[GET /api/skripsi/saya] Status skripsi #${data.id} tidak dikenal:`,
+                data.status
+            );
+        }
+
+        const status: SkripsiStatus = isSkripsiStatus(data.status)
+            ? data.status
+            : "draft";
+        const pdf = await getSkripsiPdfMetadata(data);
+
+        return res.status(200).json({
+            message: "Pengajuan skripsi berhasil diambil",
+            data: {
+                ...serializeSkripsi(
+                    { ...data, status },
+                    {
+                        includeDownloadUrl: Boolean(data.fileUrl),
+                    }
+                ),
+                avatarUrl: toPublicAvatarUrl(data.avatarUrl),
+                rejectionReason: data.rejectReason ?? null,
+                reviewerName: data.reviewerName ?? null,
+                submissionDate:
+                    data.submittedAt ?? data.createdAt ?? null,
+                ...pdf,
+            },
+        });
+    } catch (error) {
+        logMySkripsiError(error);
+
+        return res.status(500).json({
+            message: "Terjadi kesalahan pada server",
+            detail: mySkripsiErrorDetail(error),
+        });
+    }
 }
 
 export async function getPublicSkripsi(
@@ -438,10 +856,10 @@ export async function getPublicSkripsi(
         coverUrl: skripsi.coverUrl,
         status: skripsi.status,
         createdAt: skripsi.createdAt,
-        nim: mahasiswa.nim,
         programStudi: mahasiswa.programStudi,
         peminatan: mahasiswa.peminatan,
         namaMahasiswa: users.nama,
+        avatarUrl: users.avatarUrl,
       })
       .from(skripsi)
       .innerJoin(mahasiswa, eq(skripsi.mahasiswaId, mahasiswa.id))
@@ -450,11 +868,10 @@ export async function getPublicSkripsi(
       .orderBy(desc(skripsi.tahun), desc(skripsi.createdAt));
 
     const data = rows.map((item) => ({
-      ...item,
-      fileUrl: item.fileUrl
-        ? toSkripsiDownloadUrl(item.id)
-        : null,
-      coverUrl: toPublicCoverUrl(item.coverUrl),
+      ...serializeSkripsi(item, {
+        includeDownloadUrl: Boolean(item.fileUrl),
+      }),
+      avatarUrl: toPublicAvatarUrl(item.avatarUrl),
     }));
 
     return res.status(200).json({
@@ -494,10 +911,10 @@ export async function getPublicSkripsiById(
         coverUrl: skripsi.coverUrl,
         status: skripsi.status,
         createdAt: skripsi.createdAt,
-        nim: mahasiswa.nim,
         programStudi: mahasiswa.programStudi,
         peminatan: mahasiswa.peminatan,
         namaMahasiswa: users.nama,
+        avatarUrl: users.avatarUrl,
       })
       .from(skripsi)
       .innerJoin(mahasiswa, eq(skripsi.mahasiswaId, mahasiswa.id))
@@ -514,11 +931,10 @@ export async function getPublicSkripsiById(
     return res.status(200).json({
       message: "Detail skripsi publik berhasil diambil",
       data: {
-        ...data,
-        fileUrl: data.fileUrl
-          ? toSkripsiDownloadUrl(data.id)
-          : null,
-        coverUrl: toPublicCoverUrl(data.coverUrl),
+        ...serializeSkripsi(data, {
+          includeDownloadUrl: Boolean(data.fileUrl),
+        }),
+        avatarUrl: toPublicAvatarUrl(data.avatarUrl),
       },
     });
   } catch (error) {
@@ -570,12 +986,15 @@ export async function getSkripsiById(
                 nim: mahasiswa.nim,
                 programStudi: mahasiswa.programStudi,
                 peminatan: mahasiswa.peminatan,
+                namaMahasiswa: users.nama,
+                avatarUrl: users.avatarUrl,
             })
             .from(skripsi)
             .innerJoin(
                 mahasiswa,
                 eq(skripsi.mahasiswaId, mahasiswa.id)
             )
+            .innerJoin(users, eq(mahasiswa.userId, users.id))
             .where(eq(skripsi.id, id))
             .limit(1);
 
@@ -603,17 +1022,16 @@ export async function getSkripsiById(
         return res.status(200).json({
             message: "Detail skripsi berhasil diambil",
             data: {
-                ...data,
-                fileUrl:
-                    canAccessSkripsi(
-                        user.role,
-                        viewerMahasiswaId,
-                        data.mahasiswaId,
-                        data.status
-                    ) && data.fileUrl
-                        ? toSkripsiDownloadUrl(data.id)
-                        : null,
-                coverUrl: toPublicCoverUrl(data.coverUrl),
+                ...serializeSkripsi(data, {
+                    includeDownloadUrl:
+                        canAccessSkripsi(
+                            user.role,
+                            viewerMahasiswaId,
+                            data.mahasiswaId,
+                            data.status
+                        ) && Boolean(data.fileUrl),
+                }),
+                avatarUrl: toPublicAvatarUrl(data.avatarUrl),
             },
         });
     } catch (error) {
@@ -758,7 +1176,7 @@ export async function updateSkripsi(
 
         return res.status(200).json({
             message: "Skripsi berhasil diperbarui",
-            coverUrl: toPublicCoverUrl(dataSkripsi.coverUrl),
+            coverUrl: serializeCoverUrl(dataSkripsi.coverUrl),
         });
     } catch (error) {
         console.error("Gagal memperbarui skripsi:", error);
@@ -861,6 +1279,162 @@ export async function deleteSkripsi(
 }
 
 
+/**
+ * Revisi memakai record yang sama: hanya pemilik yang boleh mengirim ulang
+ * pengajuan yang ditolak, dan status kembali ke diajukan dalam satu update
+ * bersyarat agar tidak terjadi balapan dengan keputusan Kaprodi.
+ */
+export async function reviseSkripsi(
+    req: AuthRequest,
+    res: Response
+) {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Autentikasi diperlukan",
+            });
+        }
+
+        if (req.user.role !== "mahasiswa") {
+            return res.status(403).json({
+                message: "Hanya mahasiswa yang dapat mengajukan revisi",
+            });
+        }
+
+        const id = Number(req.params.id);
+
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                message: "ID skripsi tidak valid",
+            });
+        }
+
+        const { judul, abstrak, tahun } = req.body;
+
+        if (
+            (judul !== undefined &&
+                (typeof judul !== "string" || !judul.trim())) ||
+            (abstrak !== undefined &&
+                abstrak !== null &&
+                typeof abstrak !== "string") ||
+            (tahun !== undefined &&
+                (!Number.isInteger(Number(tahun)) ||
+                    Number(tahun) < 1900 ||
+                    Number(tahun) > new Date().getFullYear()))
+        ) {
+            return res.status(400).json({
+                message: "Data revisi skripsi tidak valid",
+            });
+        }
+
+        const [dataMahasiswa] = await db
+            .select({ id: mahasiswa.id })
+            .from(mahasiswa)
+            .where(eq(mahasiswa.userId, req.user.id))
+            .limit(1);
+
+        if (!dataMahasiswa) {
+            return res.status(404).json({
+                message: "Data mahasiswa tidak ditemukan",
+            });
+        }
+
+        const [dataSkripsi] = await db
+            .select({
+                id: skripsi.id,
+                mahasiswaId: skripsi.mahasiswaId,
+                status: skripsi.status,
+                fileUrl: skripsi.fileUrl,
+            })
+            .from(skripsi)
+            .where(eq(skripsi.id, id))
+            .limit(1);
+
+        if (!dataSkripsi) {
+            return res.status(404).json({
+                message: "Skripsi tidak ditemukan",
+            });
+        }
+
+        if (dataSkripsi.mahasiswaId !== dataMahasiswa.id) {
+            return res.status(403).json({
+                message:
+                    "Kamu tidak dapat merevisi skripsi milik pengguna lain",
+            });
+        }
+
+        if (dataSkripsi.status !== "ditolak") {
+            return res.status(409).json({
+                message:
+                    "Revisi hanya dapat dikirim untuk pengajuan yang ditolak",
+            });
+        }
+
+        if (!dataSkripsi.fileUrl) {
+            return res.status(400).json({
+                message:
+                    "Unggah file PDF terlebih dahulu sebelum mengirim revisi",
+            });
+        }
+
+        if (!(await storedSkripsiFileExists(dataSkripsi.fileUrl))) {
+            return res.status(400).json({
+                message:
+                    "File PDF skripsi tidak ditemukan. Unggah ulang file sebelum mengirim revisi",
+            });
+        }
+
+        const values: {
+            judul?: string;
+            abstrak?: string | null;
+            tahun?: number;
+        } = {};
+
+        if (judul !== undefined) values.judul = judul.trim();
+        if (abstrak !== undefined) {
+            values.abstrak = abstrak === null ? null : abstrak.trim();
+        }
+        if (tahun !== undefined) values.tahun = Number(tahun);
+
+        const [result] = await db
+            .update(skripsi)
+            .set({
+                ...values,
+                status: "diajukan",
+                rejectReason: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                submittedAt: new Date(),
+            })
+            .where(
+                and(
+                    eq(skripsi.id, id),
+                    eq(skripsi.status, "ditolak"),
+                    eq(skripsi.mahasiswaId, dataMahasiswa.id)
+                )
+            );
+
+        if (result.affectedRows === 0) {
+            return res.status(409).json({
+                message:
+                    "Pengajuan sudah berubah status. Muat ulang halaman lalu coba lagi.",
+            });
+        }
+
+        return res.status(200).json({
+            message: "Revisi berhasil diajukan untuk verifikasi",
+            id,
+            status: "diajukan",
+        });
+    } catch (error) {
+        console.error("Gagal mengajukan revisi skripsi:", error);
+
+        return res.status(500).json({
+            message: "Terjadi kesalahan pada server",
+        });
+    }
+}
+
 export async function submitSkripsi(
     req: AuthRequest,
     res: Response
@@ -947,7 +1521,13 @@ export async function submitSkripsi(
 
         await db
             .update(skripsi)
-            .set({ status: "diajukan" })
+            .set({
+                status: "diajukan",
+                rejectReason: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                submittedAt: new Date(),
+            })
             .where(eq(skripsi.id, id));
 
         return res.status(200).json({

@@ -35,6 +35,12 @@ const VALID_PNG = Buffer.concat([
     PNG_SIGNATURE,
     Buffer.from("cover-test-image"),
 ]);
+const VALID_WEBP = Buffer.concat([
+    Buffer.from("RIFF", "ascii"),
+    Buffer.from([0x1a, 0x00, 0x00, 0x00]),
+    Buffer.from("WEBP", "ascii"),
+    Buffer.from("cover-test-image"),
+]);
 const TOO_LARGE_PNG = Buffer.alloc(2 * 1024 * 1024 + 1);
 PNG_SIGNATURE.copy(TOO_LARGE_PNG);
 
@@ -228,7 +234,7 @@ test("upload cover sukses dan file dapat diakses publik", async () => {
 test("response create, update, list, detail, dan publik menyertakan coverUrl", async () => {
     const created = await request(app)
         .post("/api/skripsi")
-        .set("Authorization", authHeader(ownerUser))
+        .set("Authorization", authHeader(otherUser))
         .send({
             judul: "Skripsi Baru Uji Cover",
             tahun: new Date().getFullYear(),
@@ -283,6 +289,42 @@ test("response create, update, list, detail, dan publik menyertakan coverUrl", a
     );
 });
 
+test("menerima WEBP dan mengganti cover menghapus file lama", async () => {
+    const first = await request(app)
+        .post(`/api/skripsi/${extraSkripsiId}/cover`)
+        .set("Authorization", authHeader(otherUser))
+        .attach("cover", VALID_PNG, {
+            filename: "cover-lama.png",
+            contentType: "image/png",
+        });
+
+    assert.equal(first.status, 200);
+    const oldUrl = String(first.body.coverUrl);
+    const oldPath = path.join(coverDir, path.basename(oldUrl));
+    assert.equal(fs.existsSync(oldPath), true);
+
+    const replacement = await request(app)
+        .post(`/api/skripsi/${extraSkripsiId}/cover`)
+        .set("Authorization", authHeader(otherUser))
+        .attach("cover", VALID_WEBP, {
+            filename: "cover-baru.webp",
+            contentType: "image/webp",
+        });
+
+    assert.equal(replacement.status, 200);
+    assert.match(
+        String(replacement.body.coverUrl),
+        /^\/uploads\/covers\/[0-9a-f-]+\.webp$/i
+    );
+    assert.equal(fs.existsSync(oldPath), false);
+
+    const newPath = path.join(
+        coverDir,
+        path.basename(String(replacement.body.coverUrl))
+    );
+    assert.equal(fs.existsSync(newPath), true);
+});
+
 test("menolak MIME salah dan magic bytes yang tidak cocok", async () => {
     const beforeCount = fs.readdirSync(coverDir).length;
 
@@ -294,8 +336,8 @@ test("menolak MIME salah dan magic bytes yang tidak cocok", async () => {
             contentType: "text/plain",
         });
 
-    assert.equal(wrongMime.status, 400);
-    assert.match(String(wrongMime.body.message), /JPG atau PNG/);
+    assert.equal(wrongMime.status, 415);
+    assert.match(String(wrongMime.body.message), /JPG, PNG, atau WEBP/);
 
     const fakePng = await request(app)
         .post(`/api/skripsi/${skripsiId}/cover`)
@@ -305,10 +347,10 @@ test("menolak MIME salah dan magic bytes yang tidak cocok", async () => {
             contentType: "image/png",
         });
 
-    assert.equal(fakePng.status, 400);
+    assert.equal(fakePng.status, 415);
     assert.match(
         String(fakePng.body.message),
-        /bukan gambar JPG\/PNG/i
+        /bukan gambar JPG, PNG, atau WEBP/i
     );
     assert.equal(fs.readdirSync(coverDir).length, beforeCount);
 });

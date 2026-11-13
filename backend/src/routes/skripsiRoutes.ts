@@ -3,10 +3,12 @@ import {
     createSkripsi,
     getSkripsi,
     getSkripsiById,
+    getMySkripsi,
     getPublicSkripsi,
     getPublicSkripsiById,
     updateSkripsi,
     deleteSkripsi,
+    reviseSkripsi,
     submitSkripsi,
     downloadSkripsi,
     downloadSkripsiFile,
@@ -47,6 +49,14 @@ router.get(
     "/public/:id",
     validateParams(idParamSchema),
     getPublicSkripsiById
+);
+
+// Harus dideklarasikan sebelum "/:id" agar tidak dianggap ID.
+router.get(
+    "/saya",
+    authMiddleware,
+    allowRoles("mahasiswa"),
+    getMySkripsi
 );
 
 router.post(
@@ -120,6 +130,14 @@ router.put(
     validateParams(idParamSchema),
     validateBody(updateSkripsiSchema),
     updateSkripsi
+);
+router.patch(
+    "/:id/revisi",
+    authMiddleware,
+    allowRoles("mahasiswa"),
+    validateParams(idParamSchema),
+    validateBody(updateSkripsiSchema),
+    reviseSkripsi
 );
 router.delete(
     "/:id",

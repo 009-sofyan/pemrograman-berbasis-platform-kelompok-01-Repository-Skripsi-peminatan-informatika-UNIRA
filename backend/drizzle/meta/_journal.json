@@ -29,6 +29,13 @@
       "when": 1793708565106,
       "tag": "0003_add_user_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1794453572212,
+      "tag": "0004_classy_iron_lad",
+      "breakpoints": true
     }
   ]
 }

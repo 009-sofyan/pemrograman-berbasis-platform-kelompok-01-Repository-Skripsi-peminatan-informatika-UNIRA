@@ -6,6 +6,7 @@ import { getApiErrorMessage } from "../../lib/errors";
 import { mahasiswaService } from "../../services/mahasiswaService";
 import { useToast } from "../../contexts/ToastContext";
 import { Modal } from "../ui/Modal";
+import { Callout } from "../ui/Callout";
 import { Button } from "../ui/Button";
 import { Input, Select } from "../ui/Input";
 
@@ -149,17 +150,14 @@ export function MahasiswaFormModal({
     >
       <div className="space-y-4">
         {error ? (
-          <div className="rounded-xl border border-coral-200 bg-coral-50 px-3.5 py-2.5 text-xs text-coral-700">
-            {error}
-          </div>
+          <Callout variant="danger">{error}</Callout>
         ) : null}
 
         {!isEdit ? (
-          <div className="flex items-start gap-2 rounded-xl border border-sky-100 bg-sky-50/70 px-3.5 py-3 text-[11px] leading-relaxed text-sky-800">
-            <Info className="mt-0.5 size-4 shrink-0 text-sky-600" />
-            Akun harus terdaftar lebih dulu melalui halaman Registrasi. Backend akan
-            mencocokkan email dengan akun mahasiswa yang ada.
-          </div>
+          <Callout variant="info" icon={Info}>
+            Akun harus terdaftar lebih dulu melalui halaman Registrasi. Backend
+            akan mencocokkan email dengan akun mahasiswa yang ada.
+          </Callout>
         ) : null}
 
         {isEdit ? (

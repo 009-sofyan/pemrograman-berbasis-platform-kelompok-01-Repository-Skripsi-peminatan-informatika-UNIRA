@@ -1,57 +1,16 @@
 import type { Response } from "express";
-import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { skripsi } from "../db/skripsi.js";
 import type { AuthRequest } from "../middlewares/authMiddleware.js";
 import type { SkripsiCoverContext } from "../middlewares/precheckSkripsiCover.js";
+import { hasValidImageMagicBytes } from "../utils/imageValidation.js";
 import {
     deleteStoredCoverFile,
     deleteUploadedTempFile,
+    toPublicCoverUrl,
     toStoredCoverUrl,
 } from "../utils/uploads.js";
-
-const PNG_SIGNATURE = Buffer.from([
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-]);
-const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
-
-async function hasValidCoverMagicBytes(
-    filePath: string,
-    mimeType: string
-): Promise<boolean> {
-    const handle = await fs.promises.open(filePath, "r");
-
-    try {
-        const buffer = Buffer.alloc(PNG_SIGNATURE.length);
-        const { bytesRead } = await handle.read(
-            buffer,
-            0,
-            buffer.length,
-            0
-        );
-
-        if (mimeType === "image/png") {
-            return (
-                bytesRead >= PNG_SIGNATURE.length &&
-                buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
-            );
-        }
-
-        if (mimeType === "image/jpeg") {
-            return (
-                bytesRead >= JPEG_SIGNATURE.length &&
-                buffer
-                    .subarray(0, JPEG_SIGNATURE.length)
-                    .equals(JPEG_SIGNATURE)
-            );
-        }
-
-        return false;
-    } finally {
-        await handle.close();
-    }
-}
 
 export async function uploadCoverSkripsi(
     req: AuthRequest,
@@ -71,26 +30,27 @@ export async function uploadCoverSkripsi(
 
         if (!coverContext) {
             return res.status(500).json({
-                message: "Konteks cover skripsi tidak tersedia",
+                message: "Konteks sampul skripsi tidak tersedia",
             });
         }
 
         if (!req.file) {
             return res.status(400).json({
-                message: "Cover wajib diunggah",
+                message: "Sampul wajib diunggah",
             });
         }
 
         if (
-            !(await hasValidCoverMagicBytes(
+            !(await hasValidImageMagicBytes(
                 req.file.path,
                 req.file.mimetype
             ))
         ) {
             await deleteUploadedTempFile(req.file.path);
 
-            return res.status(400).json({
-                message: "File cover bukan gambar JPG/PNG yang valid",
+            return res.status(415).json({
+                message:
+                    "File sampul bukan gambar JPG, PNG, atau WEBP yang valid",
             });
         }
 
@@ -116,15 +76,15 @@ export async function uploadCoverSkripsi(
         await deleteStoredCoverFile(coverContext.coverUrl);
 
         return res.status(200).json({
-            message: "Cover skripsi berhasil diunggah",
-            coverUrl: storedCoverUrl,
+            message: "Sampul skripsi berhasil diunggah",
+            coverUrl: toPublicCoverUrl(storedCoverUrl),
         });
     } catch (error) {
         if (!databaseUpdated && req.file) {
             await deleteUploadedTempFile(req.file.path);
         }
 
-        console.error("Gagal mengunggah cover skripsi:", error);
+        console.error("Gagal mengunggah sampul skripsi:", error);
 
         return res.status(500).json({
             message: "Terjadi kesalahan pada server",

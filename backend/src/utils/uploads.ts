@@ -20,13 +20,17 @@ function resolveUploadRoot(): string {
 export const UPLOAD_ROOT = resolveUploadRoot();
 export const SKRIPSI_UPLOAD_DIR = path.join(UPLOAD_ROOT, "skripsi");
 export const COVER_UPLOAD_DIR = path.join(UPLOAD_ROOT, "covers");
+export const AVATAR_UPLOAD_DIR = path.join(UPLOAD_ROOT, "avatars");
 
 fs.mkdirSync(SKRIPSI_UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(COVER_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
 
 const SAFE_PDF_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$/i;
 const SAFE_COVER_FILE_NAME =
-    /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpg|jpeg|png)$/i;
+    /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpg|jpeg|png|webp)$/i;
+const SAFE_AVATAR_FILE_NAME =
+    /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpg|jpeg|png|webp)$/i;
 
 function getSafePdfFileName(fileUrl: string | null | undefined): string | null {
     if (!fileUrl) return null;
@@ -224,6 +228,86 @@ export async function deleteStoredCoverFile(
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
             console.error("Gagal menghapus file cover:", error);
+        }
+    }
+}
+
+function getSafeAvatarFileName(
+    avatarUrl: string | null | undefined
+): string | null {
+    if (!avatarUrl) return null;
+
+    const normalized = avatarUrl.replace(/\\/g, "/");
+    const fileName = normalized.slice(normalized.lastIndexOf("/") + 1);
+
+    if (
+        !fileName ||
+        !SAFE_AVATAR_FILE_NAME.test(fileName) ||
+        fileName.includes("..")
+    ) {
+        return null;
+    }
+
+    return fileName;
+}
+
+/**
+ * Path avatar hanya diambil dari nama file yang tersimpan di database.
+ * Parameter request tidak pernah dipakai langsung sebagai path filesystem.
+ */
+export function resolveStoredAvatarPath(
+    avatarUrl: string | null | undefined
+): string | null {
+    const fileName = getSafeAvatarFileName(avatarUrl);
+
+    if (!fileName) return null;
+
+    const filePath = path.join(AVATAR_UPLOAD_DIR, fileName);
+    const relative = path.relative(AVATAR_UPLOAD_DIR, filePath);
+
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+        return null;
+    }
+
+    return filePath;
+}
+
+export function toStoredAvatarUrl(fileName: string): string {
+    if (!SAFE_AVATAR_FILE_NAME.test(fileName) || fileName.includes("..")) {
+        throw new Error("Nama file avatar tidak valid");
+    }
+
+    return `/uploads/avatars/${fileName}`;
+}
+
+export function toPublicAvatarUrl(
+    avatarUrl: string | null | undefined
+): string | null {
+    const fileName = getSafeAvatarFileName(avatarUrl);
+
+    return fileName ? `/uploads/avatars/${fileName}` : null;
+}
+
+export async function deleteStoredAvatarFile(
+    avatarUrl: string | null | undefined
+): Promise<void> {
+    const filePath = resolveStoredAvatarPath(avatarUrl);
+
+    if (!filePath) {
+        if (avatarUrl) {
+            console.warn(
+                "File avatar tidak dihapus karena path tidak valid:",
+                avatarUrl
+            );
+        }
+        return;
+    }
+
+    try {
+        await fs.promises.unlink(filePath);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            console.error("Gagal menghapus file avatar:", error);
         }
     }
 }

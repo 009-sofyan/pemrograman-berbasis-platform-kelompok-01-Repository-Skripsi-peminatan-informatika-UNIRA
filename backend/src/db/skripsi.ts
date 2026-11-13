@@ -7,6 +7,7 @@ import {
     timestamp,
     varchar,
 } from "drizzle-orm/mysql-core";
+import { SKRIPSI_STATUS_VALUES } from "../constants/skripsiStatus.js";
 import { mahasiswa } from "./mahasiswa.js";
 
 export const skripsi = mysqlTable("skripsi", {
@@ -28,14 +29,17 @@ export const skripsi = mysqlTable("skripsi", {
 
     coverUrl: varchar("cover_url", { length: 500 }),
 
-    status: mysqlEnum("status", [
-        "draft",
-        "diajukan",
-        "disetujui",
-        "ditolak",
-    ])
+    status: mysqlEnum("status", SKRIPSI_STATUS_VALUES)
         .notNull()
         .default("draft"),
+
+    rejectReason: varchar("reject_reason", { length: 500 }),
+
+    reviewedBy: int("reviewed_by"),
+
+    reviewedAt: timestamp("reviewed_at"),
+
+    submittedAt: timestamp("submitted_at"),
 
     createdAt: timestamp("created_at").defaultNow(),
 });

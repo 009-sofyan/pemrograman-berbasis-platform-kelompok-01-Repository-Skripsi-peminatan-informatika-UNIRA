@@ -26,9 +26,11 @@ import {
 import { isForbidden, isUnauthorized } from "../lib/errors";
 import {
   applyLocalProfile,
+  clearLegacyAvatar,
   saveLocalProfile,
   type ProfilePatch,
 } from "../lib/profile";
+import { mediaUrl } from "../lib/media";
 import { ROLE_META } from "../constants";
 import { useToast } from "./ToastContext";
 import { LoadingScreen } from "../components/ui/LoadingScreen";
@@ -57,10 +59,23 @@ interface AuthContextValue {
   logout: () => void;
   refreshProfile: () => Promise<void>;
   updateProfile: (patch: ProfilePatch) => User | null;
+  uploadAvatar: (file: File) => Promise<string | null>;
+  deleteAvatar: () => Promise<void>;
   hasRole: (...roles: Role[]) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+function withResolvedAvatar(user: User): User {
+  const legacyLocalAvatar =
+    typeof user.avatarUrl === "string" &&
+    /^(?:data:|blob:)/i.test(user.avatarUrl);
+
+  return {
+    ...user,
+    avatarUrl: legacyLocalAvatar ? null : mediaUrl(user.avatarUrl),
+  };
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
@@ -69,9 +84,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setTokenState] = useState<string | null>(() => getToken());
   const [user, setUser] = useState<User | null>(() => {
     const storedUser = getStoredUser();
-    return storedUser ? applyLocalProfile(storedUser) : null;
+    return storedUser ? withResolvedAvatar(applyLocalProfile(storedUser)) : null;
   });
   const [initializing, setInitializing] = useState(() => Boolean(getToken()));
+
+  useEffect(() => {
+    const storedUser = getStoredUser();
+    if (storedUser) clearLegacyAvatar(storedUser.id);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -86,7 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .me()
       .then((response) => {
         if (!active) return;
-        const nextUser = applyLocalProfile(response.user);
+        const nextUser = withResolvedAvatar(applyLocalProfile(response.user));
         setUser(nextUser);
         setStoredUser(nextUser);
         setTokenState(currentToken);
@@ -139,7 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new RoleMismatchError(payload.role, response.user.role);
     }
 
-    const nextUser = applyLocalProfile(response.user);
+    const nextUser = withResolvedAvatar(applyLocalProfile(response.user));
     setToken(response.token);
     setTokenState(response.token);
     setStoredUser(nextUser);
@@ -162,7 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     const response = await authService.me();
-    const nextUser = applyLocalProfile(response.user);
+    const nextUser = withResolvedAvatar(applyLocalProfile(response.user));
     setUser(nextUser);
     setStoredUser(nextUser);
   }, []);
@@ -178,6 +198,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [user],
   );
+
+  const uploadAvatar = useCallback(
+    async (file: File) => {
+      if (!user) throw new Error("Sesi pengguna tidak ditemukan.");
+      const response = await authService.uploadAvatar(file);
+      const avatarUrl = mediaUrl(response.avatarUrl);
+      const nextUser = { ...user, avatarUrl };
+      setUser(nextUser);
+      setStoredUser(nextUser);
+      return avatarUrl;
+    },
+    [user],
+  );
+
+  const deleteAvatar = useCallback(async () => {
+    if (!user) throw new Error("Sesi pengguna tidak ditemukan.");
+    await authService.deleteAvatar();
+    const nextUser = { ...user, avatarUrl: null };
+    setUser(nextUser);
+    setStoredUser(nextUser);
+  }, [user]);
 
   const hasRole = useCallback(
     (...roles: Role[]) => {
@@ -198,6 +239,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refreshProfile,
       updateProfile,
+      uploadAvatar,
+      deleteAvatar,
       hasRole,
     }),
     [
@@ -209,6 +252,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refreshProfile,
       updateProfile,
+      uploadAvatar,
+      deleteAvatar,
       hasRole,
     ],
   );

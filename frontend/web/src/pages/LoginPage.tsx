@@ -30,6 +30,7 @@ import { useToast } from "../contexts/ToastContext";
 import { useApiQuery } from "../hooks/useApiQuery";
 import { pemetaanService } from "../services/dashboardService";
 import { Button } from "../components/ui/Button";
+import { Callout } from "../components/ui/Callout";
 import { Input } from "../components/ui/Input";
 import { Logo } from "../components/layout/Logo";
 import { AngkatanWidget } from "../components/login/AngkatanWidget";
@@ -330,46 +331,41 @@ export default function LoginPage() {
             </p>
 
             {expired ? (
-              <div className="mt-5 flex items-start gap-2.5 rounded-input border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-700">
-                <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                <p>Sesi sebelumnya telah berakhir. Silakan masuk kembali untuk melanjutkan.</p>
-              </div>
+              <Callout variant="warning" icon={AlertCircle} className="mt-5">
+                Sesi sebelumnya telah berakhir. Silakan masuk kembali untuk
+                melanjutkan.
+              </Callout>
             ) : null}
 
             {justRegistered ? (
-              <div className="mt-5 flex items-start gap-2.5 rounded-input border border-sa-200 bg-sa-50 px-3.5 py-3 text-xs text-sa-800 animate-slide-up">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-sa-600" />
-                <p>
-                  Pendaftaran diterima. Akun{" "}
-                  <span className="font-bold">{registeredEmail}</span> sedang
-                  menunggu verifikasi Tendik. Kamu bisa masuk setelah pendaftaran
-                  disetujui.
-                </p>
-              </div>
+              <Callout
+                variant="success"
+                icon={CheckCircle2}
+                className="mt-5 animate-slide-up"
+              >
+                Pendaftaran diterima. Akun{" "}
+                <span className="font-bold">{registeredEmail}</span> sedang
+                menunggu verifikasi Tendik. Kamu bisa masuk setelah pendaftaran
+                disetujui.
+              </Callout>
             ) : null}
 
             {error ? (
-              <div
+              <Callout
+                variant={errorKind === "pending" ? "warning" : "danger"}
                 role="alert"
-                className={cn(
-                  "mt-5 flex items-start gap-2.5 rounded-input border px-3.5 py-3 text-xs animate-slide-up",
+                className="mt-5 animate-slide-up"
+                title={LOGIN_ERROR_TITLE[errorKind]}
+                icon={
                   errorKind === "pending"
-                    ? "border-amber-200 bg-amber-50 text-amber-800"
-                    : "border-coral-200 bg-coral-50 text-coral-700",
-                )}
+                    ? Clock3
+                    : errorKind === "rejected"
+                      ? XCircle
+                      : AlertCircle
+                }
               >
-                {errorKind === "pending" ? (
-                  <Clock3 className="mt-0.5 size-4 shrink-0" />
-                ) : errorKind === "rejected" ? (
-                  <XCircle className="mt-0.5 size-4 shrink-0" />
-                ) : (
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                )}
-                <div className="min-w-0">
-                  <p className="font-bold">{LOGIN_ERROR_TITLE[errorKind]}</p>
-                  <p className="mt-0.5 leading-relaxed">{error}</p>
-                </div>
-              </div>
+                {error}
+              </Callout>
             ) : null}
 
             <form onSubmit={onSubmit} className="mt-6 space-y-4" noValidate>

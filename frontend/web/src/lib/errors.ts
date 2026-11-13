@@ -43,6 +43,16 @@ export function getApiErrorMessage(
   return fallback;
 }
 
+export function getApiErrorStatus(error: unknown): number | null {
+  return axios.isAxiosError(error) ? error.response?.status ?? null : null;
+}
+
+export function getApiErrorData<T>(error: unknown): T | null {
+  if (!axios.isAxiosError(error)) return null;
+  const data = error.response?.data;
+  return data && typeof data === "object" ? (data as T) : null;
+}
+
 export function isUnauthorized(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 401;
 }

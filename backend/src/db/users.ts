@@ -34,5 +34,6 @@ export const users = mysqlTable("users", {
   verifiedBy: int("verified_by"),
   verifiedAt: timestamp("verified_at"),
   rejectReason: varchar("reject_reason", { length: 500 }),
+  avatarUrl: varchar("avatar_url", { length: 500 }),
   createdAt: timestamp("created_at").defaultNow(),
 });

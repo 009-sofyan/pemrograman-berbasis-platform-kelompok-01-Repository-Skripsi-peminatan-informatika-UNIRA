@@ -26,6 +26,7 @@ import { formatNumber, percent } from "../lib/format";
 import { cn } from "../lib/cn";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Card, CardHeader } from "../components/ui/Card";
+import { Callout } from "../components/ui/Callout";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
@@ -251,16 +252,15 @@ export default function PeminatanPage() {
               programStudi={saya.data?.data.programStudi}
             />
           ) : locked ? (
-            <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
-              <p className="flex items-center gap-2 text-xs font-bold text-amber-800">
-                <LockKeyhole className="size-4" />
-                Peminatan sudah pernah dipilih
-              </p>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-amber-800/80">
-                Server menolak perubahan karena peminatan bersifat final. Hubungi
-                Tendik atau Kaprodi jika terjadi kesalahan data.
-              </p>
-            </div>
+            <Callout
+              variant="warning"
+              icon={LockKeyhole}
+              className="mt-5"
+              title="Peminatan sudah pernah dipilih"
+            >
+              Server menolak perubahan karena peminatan bersifat final. Hubungi
+              Tendik atau Kaprodi jika terjadi kesalahan data.
+            </Callout>
           ) : (
             <>
               <p className="mt-4 text-[11px] leading-relaxed text-ink-soft">
@@ -298,9 +298,9 @@ export default function PeminatanPage() {
               </div>
 
               {choiceError ? (
-                <p className="mt-3 rounded-xl border border-coral-200 bg-coral-50 px-3 py-2.5 text-[11px] text-coral-700">
+                <Callout variant="danger" className="mt-3">
                   {choiceError}
-                </p>
+                </Callout>
               ) : null}
 
               <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
@@ -420,11 +420,10 @@ export default function PeminatanPage() {
         loading={saving}
       >
         <div className="space-y-3">
-          <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[11px] leading-relaxed text-amber-800">
-            <Info className="mt-0.5 size-4 shrink-0" />
-            Peminatan hanya dapat dipilih <strong>satu kali</strong>. Pastikan pilihan
-            sudah sesuai dengan rencana topik skripsi sebelum melanjutkan.
-          </div>
+          <Callout variant="warning" icon={Info}>
+            Peminatan hanya dapat dipilih <strong>satu kali</strong>. Pastikan
+            pilihan sudah sesuai dengan rencana topik skripsi sebelum melanjutkan.
+          </Callout>
           <p className="text-xs leading-relaxed text-ink-soft">
             Setelah tersimpan, data pemetaan prodi akan diperbarui dan perubahan hanya
             dapat dilakukan melalui Tendik.

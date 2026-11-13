@@ -28,9 +28,11 @@ import { skripsiService } from "../services/skripsiService";
 import type { Skripsi, SkripsiStatus } from "../types";
 import { getApiErrorMessage } from "../lib/errors";
 import { formatDate, formatNumber, percent, truncate } from "../lib/format";
+import { mediaUrl } from "../lib/media";
 import { cn } from "../lib/cn";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Card } from "../components/ui/Card";
+import { Callout } from "../components/ui/Callout";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Avatar } from "../components/ui/Avatar";
@@ -192,7 +194,7 @@ export default function PersetujuanPage() {
         const name = item.namaMahasiswa ?? `Mahasiswa NIM ${item.nim}`;
         return (
           <div className="flex items-center gap-2.5">
-            <Avatar name={name} size="sm" />
+            <Avatar name={name} src={mediaUrl(item.avatarUrl)} size="sm" />
             <div className="min-w-0">
               <p className="truncate text-xs font-bold text-ink">{name}</p>
               <p className="mt-0.5 font-mono text-[10px] text-ink-faint">
@@ -285,7 +287,7 @@ export default function PersetujuanPage() {
         )}
       >
         <div className="flex items-start gap-3">
-          <Avatar name={name} size="md" />
+          <Avatar name={name} src={mediaUrl(item.avatarUrl)} size="md" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-bold text-ink">{name}</p>
             <p className="mt-0.5 font-mono text-[10px] text-ink-faint">
@@ -445,20 +447,24 @@ export default function PersetujuanPage() {
       </section>
 
       {error ? (
-        <div className="flex flex-col items-start gap-2 rounded-card border border-coral-200 bg-coral-50/80 px-4 py-3 text-xs text-coral-700 sm:flex-row sm:items-center sm:justify-between">
-          <p className="font-medium">{error}</p>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<RefreshCw />}
-            onClick={() => {
-              pendingQuery.refetch();
-              allQuery.refetch();
-            }}
-          >
-            Coba lagi
-          </Button>
-        </div>
+        <Callout
+          variant="danger"
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<RefreshCw />}
+              onClick={() => {
+                pendingQuery.refetch();
+                allQuery.refetch();
+              }}
+            >
+              Coba lagi
+            </Button>
+          }
+        >
+          {error}
+        </Callout>
       ) : null}
 
       <Card padded={false}>
@@ -656,11 +662,10 @@ export default function PersetujuanPage() {
               className="w-fit"
             />
           ) : (
-            <div className="flex items-start gap-2 rounded-input border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-700">
-              <FileText className="mt-0.5 size-3.5 shrink-0" />
+            <Callout variant="warning" icon={FileText}>
               Pengajuan ini belum memiliki berkas PDF. Pastikan keputusan sudah
               mempertimbangkan kondisi tersebut.
-            </div>
+            </Callout>
           )}
         </div>
       </ConfirmDialog>

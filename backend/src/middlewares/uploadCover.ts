@@ -5,6 +5,10 @@ import {
     COVER_UPLOAD_DIR,
     deleteUploadedTempFile,
 } from "../utils/uploads.js";
+import {
+    imageExtensionForMimeType,
+    isAllowedImageMimeType,
+} from "../utils/imageValidation.js";
 
 const COVER_MAX_SIZE = 2 * 1024 * 1024;
 
@@ -20,7 +24,9 @@ const storage = multer.diskStorage({
         cb(null, COVER_UPLOAD_DIR);
     },
     filename: (_req, file, cb) => {
-        const extension = file.mimetype === "image/png" ? ".png" : ".jpg";
+        const extension = isAllowedImageMimeType(file.mimetype)
+            ? imageExtensionForMimeType(file.mimetype)
+            : ".jpg";
         cb(null, `${crypto.randomUUID()}${extension}`);
     },
 });
@@ -30,10 +36,10 @@ const fileFilter: multer.Options["fileFilter"] = (
     file,
     cb
 ) => {
-    if (file.mimetype !== "image/jpeg" && file.mimetype !== "image/png") {
+    if (!isAllowedImageMimeType(file.mimetype)) {
         return cb(
             new CoverUploadValidationError(
-                "Format cover harus JPG atau PNG"
+                "Format sampul harus JPG, PNG, atau WEBP"
             )
         );
     }
@@ -63,7 +69,7 @@ export const uploadSkripsiCover: RequestHandler = (req, res, next) => {
             if (error.code === "LIMIT_FILE_SIZE") {
                 return res.status(413).json({
                     message:
-                        "Ukuran cover melebihi batas maksimal 2 MB",
+                        "Ukuran sampul melebihi batas maksimal 2 MB",
                 });
             }
 
@@ -73,25 +79,25 @@ export const uploadSkripsiCover: RequestHandler = (req, res, next) => {
             ) {
                 return res.status(400).json({
                     message:
-                        "Hanya satu cover yang dapat diunggah pada field 'cover'",
+                        "Hanya satu sampul yang dapat diunggah pada field 'cover'",
                 });
             }
 
             return res.status(400).json({
-                message: "Cover yang diunggah tidak valid",
+                message: "Sampul yang diunggah tidak valid",
             });
         }
 
         if (error instanceof CoverUploadValidationError) {
-            return res.status(400).json({
+            return res.status(415).json({
                 message: error.message,
             });
         }
 
-        console.error("Gagal memproses upload cover skripsi:", error);
+        console.error("Gagal memproses upload sampul skripsi:", error);
 
         return res.status(400).json({
-            message: "Cover tidak dapat diproses",
+            message: "Sampul tidak dapat diproses",
         });
     });
 };

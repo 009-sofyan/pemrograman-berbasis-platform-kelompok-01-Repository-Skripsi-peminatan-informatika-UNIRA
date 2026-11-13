@@ -10,9 +10,13 @@ import peminatanRoutes from "./routes/peminatanRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 import pemetaanRoutes from "./routes/pemetaanRoutes.js";
 import tendikRoutes from "./routes/tendikRoutes.js";
+import userRoutes from "./routes/userRoutes.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
 import { apiRateLimiter } from "./middlewares/rateLimit.js";
-import { COVER_UPLOAD_DIR } from "./utils/uploads.js";
+import {
+  AVATAR_UPLOAD_DIR,
+  COVER_UPLOAD_DIR,
+} from "./utils/uploads.js";
 
 const app = express();
 
@@ -60,9 +64,29 @@ app.use(
     })
 );
 
+// Avatar publik memakai nama file UUID sehingga cache panjang aman.
+app.use(
+    "/uploads/avatars",
+    express.static(AVATAR_UPLOAD_DIR, {
+        dotfiles: "deny",
+        index: false,
+        redirect: false,
+        maxAge: "7d",
+        immutable: true,
+        setHeaders: (res) => {
+            res.setHeader(
+                "Cache-Control",
+                "public, max-age=604800, immutable"
+            );
+            res.setHeader("X-Content-Type-Options", "nosniff");
+        },
+    })
+);
+
 app.use("/api", apiRateLimiter);
 
 app.use("/api/auth", authRoutes);
+app.use("/api/users", userRoutes);
 app.use("/api/skripsi", skripsiRoutes);
 app.use("/api/mahasiswa", mahasiswaRoutes);
 app.use("/api/persetujuan", persetujuanRoutes);

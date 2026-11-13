@@ -2,14 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import type { PeminatanValue } from "../../types";
 import { cn } from "../../lib/cn";
 import { resolveCover, type CoverSkripsi } from "../../lib/cover";
-import { useCoverCacheVersion } from "../../hooks/useCoverCacheVersion";
 import { GeneratedCover } from "./GeneratedCover";
 
 /**
- * Urutan sampul: cover API (coverUrl/cover_url) -> cover sementara lokal
- * (cover-temp:<id>) -> GeneratedCover. Jika sebuah gambar gagal dimuat,
- * komponen mencoba kandidat berikutnya agar tidak pernah menampilkan
- * gambar rusak.
+ * Sampul skripsi memakai cover permanen dari API. Bila cover kosong atau
+ * gagal dimuat, GeneratedCover ditampilkan agar tidak pernah ada gambar rusak.
+ * Area gambar selalu 3:4 supaya tidak menimbulkan layout shift.
  */
 export function SkripsiCover({
   id,
@@ -32,21 +30,22 @@ export function SkripsiCover({
   className?: string;
   priority?: boolean;
 }) {
-  const cacheVersion = useCoverCacheVersion();
-  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   const coverSource = useMemo<CoverSkripsi>(
     () => skripsi ?? { id, coverUrl },
     [skripsi, id, coverUrl],
   );
 
+  const src = resolveCover(coverSource);
+
   useEffect(() => {
-    setAttempt(0);
-  }, [coverSource.id, coverSource.coverUrl, coverSource.cover_url, cacheVersion]);
+    setFailed(false);
+    setLoaded(false);
+  }, [src]);
 
-  const src = resolveCover(coverSource, attempt);
-
-  if (!src) {
+  if (!src || failed) {
     return (
       <GeneratedCover
         id={id}
@@ -67,7 +66,7 @@ export function SkripsiCover({
       )}
     >
       <img
-        key={attempt}
+        key={src}
         src={src}
         alt={`Sampul skripsi: ${judul}`}
         width={600}
@@ -75,8 +74,12 @@ export function SkripsiCover({
         loading={priority ? "eager" : "lazy"}
         decoding="async"
         fetchPriority={priority ? "high" : "auto"}
-        onError={() => setAttempt((value) => value + 1)}
-        className="size-full object-cover"
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        className={cn(
+          "size-full object-cover transition-opacity duration-200",
+          loaded ? "opacity-100" : "opacity-0",
+        )}
       />
       <div
         className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/10"

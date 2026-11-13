@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { getJwtExpiresIn, getJwtSecret } from "../config/env.js";
 import { db } from "../db/index.js";
 import { users } from "../db/users.js";
+import { toPublicAvatarUrl } from "../utils/uploads.js";
 import type {
   LoginInput,
   RegisterInput,
@@ -136,6 +137,7 @@ export async function login(
         nama: dataUser.nama,
         email: dataUser.email,
         role: dataUser.role,
+        avatarUrl: toPublicAvatarUrl(dataUser.avatarUrl),
       },
     });
   } catch (error) {

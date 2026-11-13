@@ -51,10 +51,10 @@ import {
   getAngkatan,
   parseJwtExpiry,
 } from "../lib/format";
-import { fileToAvatarDataUrl } from "../lib/profile";
 import { cn } from "../lib/cn";
 import { EASE, fadeUp, staggerContainer, staggerItem } from "../lib/motion";
 import { Card, CardHeader } from "../components/ui/Card";
+import { Callout } from "../components/ui/Callout";
 import { Button } from "../components/ui/Button";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -94,9 +94,39 @@ const ROLE_ID_LABEL: Record<Role, string> = {
   tendik: "NIP",
 };
 
+const AVATAR_MAX_SIZE = 2 * 1024 * 1024;
+const AVATAR_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function validateAvatarFile(file: File): string | null {
+  const hasMime = AVATAR_MIME_TYPES.has(file.type);
+  const hasExtension = /\.(?:jpe?g|png|webp)$/i.test(file.name);
+
+  if (!hasMime || !hasExtension) {
+    return "Format foto harus JPG, PNG, atau WEBP.";
+  }
+
+  if (file.size === 0) {
+    return "File foto kosong tidak dapat diunggah.";
+  }
+
+  if (file.size > AVATAR_MAX_SIZE) {
+    return "Ukuran foto maksimal 2 MB.";
+  }
+
+  return null;
+}
+
 export default function ProfilePage() {
   useDocumentTitle("Profil Saya");
-  const { user, token, logout, refreshProfile, updateProfile } = useAuth();
+  const {
+    user,
+    token,
+    logout,
+    refreshProfile,
+    updateProfile,
+    uploadAvatar,
+    deleteAvatar,
+  } = useAuth();
   const toast = useToast();
   const reduceMotion = useReducedMotion();
 
@@ -111,6 +141,7 @@ export default function ProfilePage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [removingPhoto, setRemovingPhoto] = useState(false);
 
   const [editOpen, setEditOpen] = useState(false);
   const [editNama, setEditNama] = useState("");
@@ -215,17 +246,22 @@ export default function ProfilePage() {
     event.target.value = "";
     if (!file) return;
 
+    const validation = validateAvatarFile(file);
+    if (validation) {
+      setPhotoError(validation);
+      return;
+    }
+
     setPhotoError(null);
     setUploadingPhoto(true);
     try {
-      const avatarUrl = await fileToAvatarDataUrl(file);
-      updateProfile({ avatarUrl });
+      await uploadAvatar(file);
       toast.success(
         "Foto profil diperbarui",
         "Foto baru langsung tampil di topbar, sidebar, dan kartu karyamu.",
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Gagal memproses foto.";
+      const message = getApiErrorMessage(err);
       setPhotoError(message);
       toast.error("Gagal mengunggah foto", message);
     } finally {
@@ -233,10 +269,19 @@ export default function ProfilePage() {
     }
   };
 
-  const handleRemovePhoto = () => {
-    updateProfile({ avatarUrl: null });
+  const handleRemovePhoto = async () => {
+    setRemovingPhoto(true);
     setPhotoError(null);
-    toast.info("Foto profil dihapus", "Avatar kembali menggunakan inisial namamu.");
+    try {
+      await deleteAvatar();
+      toast.info("Foto profil dihapus", "Avatar kembali menggunakan inisial namamu.");
+    } catch (err) {
+      const message = getApiErrorMessage(err);
+      setPhotoError(message);
+      toast.error("Gagal menghapus foto", message);
+    } finally {
+      setRemovingPhoto(false);
+    }
   };
 
   const openEdit = () => {
@@ -340,27 +385,42 @@ export default function ProfilePage() {
                   transition={{ duration: 0.5, ease: EASE, delay: 0.08 }}
                   className="relative -mt-16 w-fit shrink-0 sm:-mt-20"
                 >
-                  <div className="rounded-panel bg-gradient-to-br from-gold-300 via-gold-400 to-sa-400 p-1 shadow-gold-glow">
-                    <Avatar
-                      name={user.nama}
-                      src={user.avatarUrl}
-                      size="xl"
-                      className="ring-4 ring-navy-900"
-                    />
-                  </div>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploadingPhoto}
-                    className="absolute -bottom-1 -right-1 grid size-8 place-items-center rounded-full border-2 border-navy-900 bg-gold-400 text-navy-900 shadow-md transition hover:bg-gold-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-offset-2 focus-visible:ring-offset-navy-900 disabled:cursor-wait disabled:opacity-70"
+                    className="group relative block rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-offset-2 focus-visible:ring-offset-navy-900 disabled:cursor-wait"
                     aria-label={user.avatarUrl ? "Ganti foto profil" : "Unggah foto profil"}
                     title={user.avatarUrl ? "Ganti foto profil" : "Unggah foto profil"}
                   >
-                    {uploadingPhoto ? (
-                      <LoaderCircle className="size-3.5 animate-spin" />
-                    ) : (
-                      <Camera className="size-3.5" />
-                    )}
+                    <span className="block rounded-full bg-gradient-to-br from-gold-300 via-gold-400 to-sa-400 p-1 shadow-gold-glow">
+                      <Avatar
+                        name={user.nama}
+                        src={user.avatarUrl}
+                        size="xl"
+                        className="ring-4 ring-navy-900"
+                      />
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "absolute inset-0 grid place-items-center rounded-full bg-navy-950/65 text-white transition-opacity duration-200",
+                        uploadingPhoto
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
+                      )}
+                    >
+                      {uploadingPhoto ? (
+                        <LoaderCircle className="size-6 animate-spin" />
+                      ) : (
+                        <span className="flex flex-col items-center gap-1">
+                          <Camera className="size-4" />
+                          <span className="text-[9px] font-bold uppercase tracking-[0.14em]">
+                            Ubah foto
+                          </span>
+                        </span>
+                      )}
+                    </span>
                   </button>
                   <input
                     ref={fileInputRef}
@@ -402,9 +462,9 @@ export default function ProfilePage() {
                     {user.email}
                   </p>
                   {photoError ? (
-                    <p className="mt-2 max-w-xl rounded-lg border border-coral-400/30 bg-coral-500/15 px-2.5 py-1.5 text-[10px] leading-relaxed text-coral-100">
+                    <Callout variant="danger" className="mt-2 max-w-xl">
                       {photoError}
-                    </p>
+                    </Callout>
                   ) : null}
                 </div>
               </div>
@@ -513,24 +573,23 @@ export default function ProfilePage() {
                 ))}
               </div>
             ) : saya.error && user.role === "mahasiswa" ? (
-              <div className="mt-4 rounded-card border border-coral-100 bg-coral-50/60 p-4">
-                <p className="flex items-center gap-2 text-xs font-bold text-coral-800">
-                  <Info className="size-4" />
-                  Data akademik belum dapat dimuat
-                </p>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-coral-700/80">
-                  {saya.error}
-                </p>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<RefreshCw />}
-                  onClick={saya.refetch}
-                  className="mt-3"
-                >
-                  Coba lagi
-                </Button>
-              </div>
+              <Callout
+                variant="danger"
+                className="mt-4"
+                title="Data akademik belum dapat dimuat"
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RefreshCw />}
+                    onClick={saya.refetch}
+                  >
+                    Coba lagi
+                  </Button>
+                }
+              >
+                {saya.error}
+              </Callout>
             ) : (
               <dl className="mt-4 space-y-0.5">
                 <InfoRow
@@ -572,11 +631,10 @@ export default function ProfilePage() {
             )}
 
             {user.role === "mahasiswa" && !academic && !saya.loading && !saya.error ? (
-              <p className="mt-3 flex items-start gap-1.5 rounded-input border border-amber-100 bg-amber-50/70 px-3 py-2 text-[10px] leading-relaxed text-amber-800/80">
-                <Info className="mt-0.5 size-3 shrink-0" />
-                Data NIM dan program studi belum dilengkapi Tendik. Hubungi Tendik
-                agar data akademikmu muncul di sini.
-              </p>
+              <Callout variant="warning" icon={Info} className="mt-3">
+                Data NIM dan program studi belum dilengkapi Tendik. Hubungi
+                Tendik agar data akademikmu muncul di sini.
+              </Callout>
             ) : null}
           </Card>
         </motion.div>
@@ -676,12 +734,9 @@ export default function ProfilePage() {
               </li>
             ))}
           </ul>
-          <div className="mt-4 flex items-start gap-2 rounded-input border border-primary-100 bg-primary-50/60 px-3.5 py-3">
-            <Info className="mt-0.5 size-3.5 shrink-0 text-primary-500" />
-            <p className="text-[11px] leading-relaxed text-primary-800/80">
-              {CURRENT_ROLE_HELP[user.role]}
-            </p>
-          </div>
+          <Callout variant="info" icon={Info} className="mt-4">
+            {CURRENT_ROLE_HELP[user.role]}
+          </Callout>
         </Card>
 
         {user.role === "mahasiswa" ? (
@@ -715,61 +770,54 @@ export default function ProfilePage() {
                 <Skeleton className="h-12 w-full" />
               </div>
             ) : saya.error ? (
-              <div className="mt-4 rounded-card border border-coral-100 bg-coral-50/60 p-4">
-                <p className="flex items-center gap-2 text-xs font-bold text-coral-800">
-                  <Info className="size-4" />
-                  Data peminatan belum dapat dimuat
-                </p>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-coral-700/80">
-                  {saya.error}
-                </p>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<RefreshCw />}
-                  onClick={saya.refetch}
-                  className="mt-3"
-                >
-                  Coba lagi
-                </Button>
-              </div>
+              <Callout
+                variant="danger"
+                className="mt-4"
+                title="Data peminatan belum dapat dimuat"
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RefreshCw />}
+                    onClick={saya.refetch}
+                  >
+                    Coba lagi
+                  </Button>
+                }
+              >
+                {saya.error}
+              </Callout>
             ) : hasPeminatan ? (
-              <div className="mt-4 rounded-card border border-sa-200 bg-sa-50/60 p-4">
-                <div className="flex items-start gap-3">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-input bg-white text-sa-600 shadow-sm ring-1 ring-sa-100">
-                    <CheckCircle2 className="size-5" />
-                  </span>
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-sa-600">
-                      Peminatan kamu
-                    </p>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-ink">
-                      {currentPeminatan === SA ? (
-                        <Sprout className="size-4 text-sa-600" />
-                      ) : (
-                        <BrainCircuit className="size-4 text-sky-600" />
-                      )}
-                      {currentPeminatan}
-                    </p>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-sa-800/80">
-                      Pilihan ini tersimpan di server dan menjadi dasar pemetaan
-                      peminatan prodi. Perubahan hanya dapat dilakukan oleh Tendik
-                      melalui menu Data Mahasiswa.
-                    </p>
-                  </div>
-                </div>
-              </div>
+              <Callout
+                variant="success"
+                icon={CheckCircle2}
+                className="mt-4"
+                title="Peminatan kamu"
+              >
+                <p className="flex items-center gap-1.5 font-extrabold text-ink">
+                  {currentPeminatan === SA ? (
+                    <Sprout className="size-4 text-emerald-300" />
+                  ) : (
+                    <BrainCircuit className="size-4 text-cyan-300" />
+                  )}
+                  {currentPeminatan}
+                </p>
+                <p className="mt-1.5 opacity-80">
+                  Pilihan ini tersimpan di server dan menjadi dasar pemetaan
+                  peminatan prodi. Perubahan hanya dapat dilakukan oleh Tendik
+                  melalui menu Data Mahasiswa.
+                </p>
+              </Callout>
             ) : locked ? (
-              <div className="mt-4 rounded-card border border-amber-200 bg-amber-50/60 p-4">
-                <p className="flex items-center gap-2 text-xs font-bold text-amber-800">
-                  <LockKeyhole className="size-4" />
-                  Peminatan sudah pernah dipilih
-                </p>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-amber-800/80">
-                  Server menolak perubahan karena peminatan bersifat final. Hubungi
-                  Tendik atau Kaprodi jika terjadi kesalahan data.
-                </p>
-              </div>
+              <Callout
+                variant="warning"
+                icon={LockKeyhole}
+                className="mt-4"
+                title="Peminatan sudah pernah dipilih"
+              >
+                Server menolak perubahan karena peminatan bersifat final. Hubungi
+                Tendik atau Kaprodi jika terjadi kesalahan data.
+              </Callout>
             ) : (
               <>
                 <p className="mt-4 text-[11px] leading-relaxed text-ink-soft">
@@ -807,9 +855,9 @@ export default function ProfilePage() {
                 </div>
 
                 {choiceError ? (
-                  <p className="mt-3 rounded-input border border-coral-200 bg-coral-50 px-3 py-2.5 text-[11px] text-coral-700">
+                  <Callout variant="danger" className="mt-3">
                     {choiceError}
-                  </p>
+                  </Callout>
                 ) : null}
 
                 <div className="mt-4 flex flex-col gap-2 border-t border-navy-50 pt-4 sm:flex-row sm:items-center sm:justify-between">
@@ -911,11 +959,10 @@ export default function ProfilePage() {
         loading={saving}
       >
         <div className="space-y-3">
-          <div className="flex items-start gap-2 rounded-input border border-amber-200 bg-amber-50 px-3.5 py-3 text-[11px] leading-relaxed text-amber-800">
-            <Info className="mt-0.5 size-4 shrink-0" />
+          <Callout variant="warning" icon={Info}>
             Peminatan hanya dapat dipilih <strong>satu kali</strong>. Pastikan
             pilihan sudah sesuai dengan rencana topik skripsi sebelum melanjutkan.
-          </div>
+          </Callout>
           <p className="text-xs leading-relaxed text-ink-soft">
             Setelah tersimpan, data pemetaan prodi akan diperbarui dan perubahan
             hanya dapat dilakukan melalui Tendik.
@@ -942,7 +989,7 @@ export default function ProfilePage() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title="Edit profil"
-        description="Nama, telepon, bio, dan foto disimpan sebagai profil lokal perangkat ini."
+        description="Nama, telepon, dan bio disimpan di perangkat ini. Foto profil disimpan di server."
         icon={<Pencil className="size-5" />}
         size="md"
         footer={
@@ -958,9 +1005,7 @@ export default function ProfilePage() {
       >
         <div className="space-y-4">
           {editError ? (
-            <div className="rounded-input border border-coral-200 bg-coral-50 px-3.5 py-2.5 text-xs text-coral-700">
-              {editError}
-            </div>
+            <Callout variant="danger">{editError}</Callout>
           ) : null}
 
           <div className="flex flex-col gap-3 rounded-card border border-navy-100 bg-navy-50/40 p-3.5 sm:flex-row sm:items-center">
@@ -968,8 +1013,8 @@ export default function ProfilePage() {
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-ink">Foto profil</p>
               <p className="mt-0.5 text-[10px] leading-relaxed text-ink-soft">
-                JPG, PNG, atau WebP. Foto tampil di topbar, sidebar, dan kartu
-                karyamu.
+                JPG, PNG, atau WEBP maksimal 2 MB. Foto tampil di topbar,
+                sidebar, dan kartu karyamu.
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button
@@ -977,6 +1022,7 @@ export default function ProfilePage() {
                   size="sm"
                   icon={<Camera />}
                   loading={uploadingPhoto}
+                  disabled={removingPhoto}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   Ganti foto
@@ -986,13 +1032,20 @@ export default function ProfilePage() {
                     variant="ghost"
                     size="sm"
                     icon={<Trash2 />}
-                    onClick={handleRemovePhoto}
+                    loading={removingPhoto}
+                    disabled={uploadingPhoto}
+                    onClick={() => void handleRemovePhoto()}
                     className="text-coral-600 hover:bg-coral-50 hover:text-coral-700"
                   >
                     Hapus
                   </Button>
                 ) : null}
               </div>
+              {photoError ? (
+                <p role="alert" className="mt-2 text-[10px] font-medium text-coral-600">
+                  {photoError}
+                </p>
+              ) : null}
             </div>
           </div>
 

@@ -19,6 +19,7 @@ import {
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { Button, buttonClassName } from "../components/ui/Button";
+import { Callout } from "../components/ui/Callout";
 import { Input } from "../components/ui/Input";
 import { Logo } from "../components/layout/Logo";
 import { getApiErrorMessage } from "../lib/errors";
@@ -187,14 +188,27 @@ export default function RegisterPage() {
                   pendaftaran ini.
                 </p>
 
-                <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
-                  <p className="text-xs font-bold text-amber-900">Apa selanjutnya?</p>
-                  <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[11px] leading-relaxed text-amber-800">
-                    <li>Tendik memeriksa data akun dan mencocokkan NIM serta program studi.</li>
-                    <li>Setelah disetujui, akun berubah menjadi aktif dan kamu dapat masuk.</li>
-                    <li>Jika ditolak, alasan penolakan akan tampil saat kamu mencoba masuk.</li>
+                <Callout
+                  variant="warning"
+                  icon={Clock3}
+                  className="mt-6"
+                  title="Apa selanjutnya?"
+                >
+                  <ol className="mt-2 list-decimal space-y-1.5 pl-4">
+                    <li>
+                      Tendik memeriksa data akun dan mencocokkan NIM serta
+                      program studi.
+                    </li>
+                    <li>
+                      Setelah disetujui, akun berubah menjadi aktif dan kamu
+                      dapat masuk.
+                    </li>
+                    <li>
+                      Jika ditolak, alasan penolakan akan tampil saat kamu
+                      mencoba masuk.
+                    </li>
                   </ol>
-                </div>
+                </Callout>
 
                 <div className="mt-6 flex flex-col gap-2 sm:flex-row">
                   <Link
@@ -249,13 +263,14 @@ export default function RegisterPage() {
                 </p>
 
                 {error ? (
-                  <div
+                  <Callout
+                    variant="danger"
                     role="alert"
-                    className="mt-5 flex items-start gap-2.5 rounded-xl border border-coral-200 bg-coral-50 px-3.5 py-3 text-xs text-coral-700 animate-slide-up"
+                    icon={AlertCircle}
+                    className="mt-5 animate-slide-up"
                   >
-                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                    <p>{error}</p>
-                  </div>
+                    {error}
+                  </Callout>
                 ) : null}
 
                 <form onSubmit={onSubmit} className="mt-6 space-y-4" noValidate>

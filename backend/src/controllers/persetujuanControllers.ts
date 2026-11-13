@@ -7,8 +7,9 @@ import type { AuthRequest } from "../middlewares/authMiddleware";
 import { users } from "../db/users.js";
 import {
     storedSkripsiFileExists,
-    toSkripsiDownloadUrl,
+    toPublicAvatarUrl,
 } from "../utils/uploads.js";
+import { serializeSkripsi } from "../utils/skripsiSerializer.js";
 
 export async function getPengajuanSkripsi(
     req: AuthRequest,
@@ -34,7 +35,11 @@ export async function getPengajuanSkripsi(
                 abstrak: skripsi.abstrak,
                 tahun: skripsi.tahun,
                 fileUrl: skripsi.fileUrl,
+                coverUrl: skripsi.coverUrl,
                 status: skripsi.status,
+                rejectReason: skripsi.rejectReason,
+                reviewedAt: skripsi.reviewedAt,
+                submittedAt: skripsi.submittedAt,
                 createdAt: skripsi.createdAt,
                 mahasiswaId: mahasiswa.id,
                 nim: mahasiswa.nim,
@@ -42,6 +47,7 @@ export async function getPengajuanSkripsi(
                 peminatan: mahasiswa.peminatan,
                 namaMahasiswa: users.nama,
                 emailMahasiswa: users.email,
+                avatarUrl: users.avatarUrl,
             })
             .from(skripsi)
             .innerJoin(
@@ -56,9 +62,11 @@ export async function getPengajuanSkripsi(
             .orderBy(desc(skripsi.createdAt));
 
         const data = rows.map((item) => ({
-            ...item,
-            fileUrl: item.fileUrl
-                ? toSkripsiDownloadUrl(item.id)
+            ...serializeSkripsi(item, {
+                includeDownloadUrl: Boolean(item.fileUrl),
+            }),
+            avatarUrl: item.avatarUrl
+                ? toPublicAvatarUrl(item.avatarUrl)
                 : null,
         }));
 
@@ -130,7 +138,12 @@ export const approveSkripsi = async (
 
     await db
       .update(skripsi)
-      .set({ status: "disetujui" })
+      .set({
+        status: "disetujui",
+        rejectReason: null,
+        reviewedBy: req.user?.id ?? null,
+        reviewedAt: new Date(),
+      })
       .where(eq(skripsi.id, id));
 
     return res.status(200).json({
@@ -180,13 +193,24 @@ export const rejectSkripsi = async (
       });
     }
 
+    const alasan =
+      typeof req.body?.alasan === "string"
+        ? req.body.alasan.trim()
+        : "";
+
     await db
       .update(skripsi)
-      .set({ status: "ditolak" })
+      .set({
+        status: "ditolak",
+        rejectReason: alasan || null,
+        reviewedBy: req.user?.id ?? null,
+        reviewedAt: new Date(),
+      })
       .where(eq(skripsi.id, id));
 
     return res.status(200).json({
       message: "Skripsi berhasil ditolak",
+      rejectReason: alasan || null,
     });
   } catch (error) {
     return res.status(500).json({

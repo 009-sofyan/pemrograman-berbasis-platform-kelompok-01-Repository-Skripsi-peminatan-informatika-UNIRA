@@ -12,6 +12,7 @@ import { ChartPie, RefreshCw, Sparkles } from "lucide-react";
 import type { PemetaanAngkatan } from "../../types";
 import { formatNumber, percent } from "../../lib/format";
 import { SelectMenu } from "../ui/SelectMenu";
+import { Callout } from "../ui/Callout";
 import { Skeleton } from "../ui/Skeleton";
 import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/Button";
@@ -211,10 +212,9 @@ export function PeminatanChart({
         </ResponsiveContainer>
       </div>
 
-      <div className="mt-3 flex items-start gap-2 rounded-input border border-gold-200/70 bg-gold-50/70 px-3 py-2.5">
-        <Sparkles className="mt-0.5 size-3.5 shrink-0 text-gold-600" />
-        <p className="text-[11px] font-semibold leading-relaxed text-navy-800">{summary}</p>
-      </div>
+      <Callout variant="warning" icon={Sparkles} className="mt-3">
+        {summary}
+      </Callout>
     </div>
   );
 }

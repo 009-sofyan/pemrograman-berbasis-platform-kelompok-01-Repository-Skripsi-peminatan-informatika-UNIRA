@@ -1,6 +1,8 @@
-export type Role = "mahasiswa" | "kaprodi" | "tendik";
+import type { SkripsiStatus } from "../constants/skripsiStatus";
 
-export type SkripsiStatus = "draft" | "diajukan" | "disetujui" | "ditolak";
+export type { SkripsiStatus };
+
+export type Role = "mahasiswa" | "kaprodi" | "tendik";
 
 export type PeminatanValue = string | null;
 
@@ -50,6 +52,7 @@ export interface Skripsi {
   fileUrl: string | null;
   coverUrl?: string | null;
   cover_url?: string | null;
+  updatedAt?: string | null;
   status: SkripsiStatus;
   createdAt: string | null;
   mahasiswaId: number;
@@ -57,7 +60,32 @@ export interface Skripsi {
   programStudi: string;
   peminatan: PeminatanValue;
   namaMahasiswa?: string;
+  avatarUrl?: string | null;
   emailMahasiswa?: string;
+  rejectionReason?: string | null;
+  reviewerName?: string | null;
+  reviewedAt?: string | null;
+  submittedAt?: string | null;
+  submissionDate?: string | null;
+  pdfFileName?: string | null;
+  pdfSize?: number | null;
+}
+
+export interface MySkripsiResponse {
+  message: string;
+  data: Skripsi | null;
+}
+
+export interface ReviseSkripsiPayload {
+  judul?: string;
+  abstrak?: string | null;
+  tahun?: number;
+}
+
+export interface ReviseSkripsiResponse {
+  message: string;
+  id: number;
+  status: SkripsiStatus;
 }
 
 export interface SkripsiListResponse {
@@ -97,6 +125,11 @@ export interface UploadSkripsiResponse {
 export interface SkripsiCoverResponse {
   message: string;
   coverUrl: string | null;
+}
+
+export interface AvatarResponse {
+  message: string;
+  avatarUrl: string | null;
 }
 
 export interface SimpleMessageResponse {

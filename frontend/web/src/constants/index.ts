@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { PeminatanValue, Role, SkripsiStatus } from "../types";
+import { SKRIPSI_STATUS_VALUES } from "./skripsiStatus";
 
 export const APP_NAME = "Repository Skripsi";
 export const APP_SUBTITLE = "Peminatan Informatika UNIRA";
@@ -89,12 +90,7 @@ export const STATUS_META: Record<
   },
 };
 
-export const STATUS_ORDER: SkripsiStatus[] = [
-  "draft",
-  "diajukan",
-  "disetujui",
-  "ditolak",
-];
+export const STATUS_ORDER: SkripsiStatus[] = [...SKRIPSI_STATUS_VALUES];
 
 export function getPeminatanMeta(value: PeminatanValue): {
   label: string;

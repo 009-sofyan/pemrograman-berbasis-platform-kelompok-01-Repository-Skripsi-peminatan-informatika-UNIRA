@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { SKRIPSI_STATUS_VALUES } from "../constants/skripsiStatus.js";
+
+export { SKRIPSI_STATUS_VALUES };
 
 export const PEMINATAN_VALUES = [
     "Business Intelligence",
@@ -11,13 +14,6 @@ export const ACCOUNT_STATUS_VALUES = [
     "ACTIVE",
     "PENDING_VERIFICATION",
     "REJECTED",
-] as const;
-
-export const SKRIPSI_STATUS_VALUES = [
-    "draft",
-    "diajukan",
-    "disetujui",
-    "ditolak",
 ] as const;
 
 export const PASSWORD_MAX_BYTES = 72;
@@ -281,6 +277,20 @@ export const rejectRegistrationSchema = z
         alasan: requiredString("Alasan penolakan", 3, 500),
     })
     .strict();
+
+/**
+ * Alasan penolakan skripsi bersifat opsional agar klien lama yang mengirim
+ * body kosong tetap bekerja. Bila diisi, alasan disimpan untuk ditampilkan
+ * pada kartu status mahasiswa.
+ */
+export const rejectSkripsiSchema = z.preprocess(
+    (value) => (value === undefined ? {} : value),
+    z
+        .object({
+            alasan: requiredString("Alasan penolakan", 3, 500).optional(),
+        })
+        .strict()
+);
 
 /**
  * Endpoint yang tidak menerima query/body tetap divalidasi agar properti

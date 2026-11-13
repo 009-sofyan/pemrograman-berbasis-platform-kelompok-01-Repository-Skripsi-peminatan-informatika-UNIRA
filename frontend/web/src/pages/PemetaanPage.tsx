@@ -24,6 +24,7 @@ import { clampPercent, formatNumber, percent } from "../lib/format";
 import { cn } from "../lib/cn";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Card, CardHeader } from "../components/ui/Card";
+import { Callout } from "../components/ui/Callout";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -234,12 +235,18 @@ export default function PemetaanPage() {
     toast.success("CSV diunduh", "Data pemetaan berhasil diekspor.");
   };
 
-  const insightTone = {
-    slate: "border-slate-200 bg-slate-50/70 text-slate-600",
-    amber: "border-amber-200 bg-amber-50/70 text-amber-700",
-    sky: "border-sky-200 bg-sky-50/70 text-sky-700",
-    mint: "border-mint-200 bg-mint-50/70 text-mint-700",
+  const insightVariant = {
+    slate: "info",
+    amber: "warning",
+    sky: "info",
+    mint: "success",
   } as const;
+  const InsightIcon =
+    insight.tone === "amber"
+      ? UserRoundX
+      : insight.tone === "mint"
+        ? CheckCircle2
+        : TrendingUp;
 
   return (
     <div className="space-y-5">
@@ -306,17 +313,21 @@ export default function PemetaanPage() {
       </section>
 
       {query.error ? (
-        <div className="flex flex-col items-start gap-3 rounded-2xl border border-coral-200 bg-coral-50/80 px-4 py-3 text-xs text-coral-700 sm:flex-row sm:items-center sm:justify-between">
-          <p>{query.error}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<RefreshCw />}
-            onClick={query.refetch}
-          >
-            Coba lagi
-          </Button>
-        </div>
+        <Callout
+          variant="danger"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw />}
+              onClick={query.refetch}
+            >
+              Coba lagi
+            </Button>
+          }
+        >
+          {query.error}
+        </Callout>
       ) : null}
 
       <section className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
@@ -483,28 +494,14 @@ export default function PemetaanPage() {
             description="Ringkasan otomatis berdasarkan data yang tersedia."
             icon={<Info className="size-5" />}
           />
-          <div
-            className={cn(
-              "mt-4 flex items-start gap-3 rounded-2xl border px-4 py-3.5",
-              insightTone[insight.tone],
-            )}
+          <Callout
+            variant={insightVariant[insight.tone]}
+            icon={InsightIcon}
+            className="mt-4 rounded-2xl"
           >
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white/80 shadow-sm">
-              {insight.tone === "amber" ? (
-                <UserRoundX className="size-4" />
-              ) : insight.tone === "mint" ? (
-                <CheckCircle2 className="size-4" />
-              ) : (
-                <TrendingUp className="size-4" />
-              )}
-            </span>
-            <div>
-              <p className="text-xs font-bold">{insight.title}</p>
-              <p className="mt-1 text-[11px] leading-relaxed opacity-80">
-                {insight.description}
-              </p>
-            </div>
-          </div>
+            <p className="font-bold">{insight.title}</p>
+            <p className="mt-1 opacity-80">{insight.description}</p>
+          </Callout>
 
           {aggregation.legacy.size > 0 ? (
             <div className="mt-4 rounded-2xl border border-violet-100 bg-violet-50/60 p-4">

@@ -1,7 +1,6 @@
 import { BadgeCheck, CalendarDays, Eye, FileText } from "lucide-react";
-import { useAuth } from "../../contexts/AuthContext";
-import { getAvatarForUser } from "../../lib/profile";
 import type { Skripsi } from "../../types";
+import { mediaUrl } from "../../lib/media";
 import { Avatar } from "../ui/Avatar";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -18,12 +17,8 @@ export function SkripsiCard({
   onOpen: () => void;
   priority?: boolean;
 }) {
-  const { user } = useAuth();
   const authorName = item.namaMahasiswa ?? "Mahasiswa Informatika";
-  const avatarSrc = getAvatarForUser(user, {
-    nama: item.namaMahasiswa,
-    email: item.emailMahasiswa,
-  });
+  const avatarSrc = mediaUrl(item.avatarUrl);
 
   return (
     <article className="group ai-card flex h-full flex-col overflow-hidden rounded-panel transition-all duration-300 ease-out hover:-translate-y-1 hover:border-white/20 hover:shadow-card focus-within:-translate-y-1 focus-within:shadow-card">
@@ -69,7 +64,7 @@ export function SkripsiCard({
           <div className="min-w-0 flex-1">
             <p className="truncate text-[11px] font-extrabold text-ink">{authorName}</p>
             <p className="mt-0.5 truncate text-[9.5px] font-semibold text-ink-faint">
-              NIM {item.nim} · {item.tahun}
+              {item.programStudi || "Informatika"} · {item.tahun}
             </p>
           </div>
         </div>

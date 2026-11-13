@@ -33,10 +33,10 @@ export function Avatar({
     .reduce((total, char) => total + char.charCodeAt(0), 0) % GRADIENTS.length;
 
   const sizeClass = {
-    sm: "size-8 rounded-lg text-[10px]",
-    md: "size-10 rounded-input text-xs",
-    lg: "size-14 rounded-card text-base",
-    xl: "size-24 rounded-panel text-2xl",
+    sm: "size-7 text-[9px]",
+    md: "size-9 text-[11px]",
+    lg: "size-12 text-sm",
+    xl: "size-24 text-2xl",
   }[size];
 
   const showImage = Boolean(src) && !imageFailed;
@@ -44,7 +44,7 @@ export function Avatar({
   return (
     <span
       className={cn(
-        "relative grid shrink-0 place-items-center overflow-hidden bg-gradient-to-br font-extrabold text-white shadow-sm ring-2 ring-white/10",
+        "relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-gradient-to-br font-extrabold text-white shadow-sm ring-2 ring-white/10",
         GRADIENTS[index],
         sizeClass,
         className,
