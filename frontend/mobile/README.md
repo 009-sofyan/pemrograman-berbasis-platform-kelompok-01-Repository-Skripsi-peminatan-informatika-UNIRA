@@ -47,11 +47,28 @@ Jika database belum berisi data, jalankan seed terlebih dahulu (lihat
 
 ## 2. Menjalankan aplikasi
 
+Dari root repo (Windows) tersedia skrip pembantu:
+
+```powershell
+.\run-mobile.ps1                 # buka di Chrome, port 5000
+.\run-mobile.ps1 -Target android # emulator/HP Android
+.\run-mobile.ps1 -Target windows # desktop Windows (butuh Visual Studio C++)
+```
+
+Skrip otomatis berpindah ke `frontend/mobile`, mengecek backend, lalu menjalankan
+`flutter run`. Bisa juga dijalankan dengan klik ganda `run-mobile.cmd`.
+
+Atau manual:
+
 ```bash
 cd frontend/mobile
 flutter pub get
 flutter run
 ```
+
+> `flutter run` **harus** dijalankan dari `frontend/mobile`, bukan dari root repo.
+> Jika muncul `No pubspec.yaml file found`, berarti terminal berada di folder
+> yang salah.
 
 ### Alamat API per platform
 
