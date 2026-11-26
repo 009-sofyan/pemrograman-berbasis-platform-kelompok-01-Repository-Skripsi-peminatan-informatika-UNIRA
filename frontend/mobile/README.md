@@ -13,8 +13,12 @@ dengan versi web (`../../backend`).
   terbaru/terlama.
 - **Detail skripsi** — informasi mahasiswa, program studi, peminatan, tahun,
   status, abstrak, serta tombol **Buka PDF Skripsi**.
-- **Akun** — login untuk role mahasiswa, kaprodi, dan tendik, lalu melihat
-  profil dan keluar.
+- **Akun** — login untuk role mahasiswa, kaprodi, dan tendik. Sesi (token +
+  profil) disimpan di perangkat, jadi pengguna tetap masuk setelah aplikasi
+  ditutup. Token dikirim sebagai header `Authorization: Bearer ...`.
+- **Skripsi Saya** (khusus mahasiswa) — status pengajuan: disetujui, diajukan,
+  ditolak (beserta alasan penolakan dan nama verifikator), NIM, tanggal
+  pengajuan, cover, dan tombol buka PDF.
 
 ## Prasyarat
 
@@ -114,7 +118,12 @@ Tersedia setelah seed backend dijalankan:
 | --- | --- | --- |
 | Tendik | `tendik@unira.com` | `tendik123` |
 | Kaprodi | `kaprodi@unira.com` | `kaprodi123` |
-| Mahasiswa | `mahasiswa@unira.ac.id` | `121212` |
+| Mahasiswa | lihat data `users` di database | sesuai data seed |
+
+Password mahasiswa hasil seed dapat berbeda antar-database karena di-hash dengan
+bcrypt. Jika login mahasiswa gagal, periksa akun di tabel `users` atau buat akun
+baru lewat versi web. Login juga memeriksa kecocokan `role` yang dipilih dengan
+role akun di server.
 
 ## Struktur proyek
 
@@ -124,21 +133,25 @@ lib/
 ├── models/
 │   └── skripsi.dart          # Model data + parsing JSON yang aman
 ├── services/
-│   └── api_service.dart      # HTTP client, alamat API, penanganan error
+│   ├── api_service.dart      # HTTP client, alamat API, token, penanganan error
+│   └── auth_service.dart     # Sesi login persisten (SharedPreferences)
+├── utils/
+│   └── pdf_helper.dart       # Membuka PDF dengan url_launcher
 └── pages/
     ├── home_page.dart        # Beranda
     ├── katalog_page.dart     # Katalog + pencarian & filter
     ├── detail_page.dart      # Detail skripsi + buka PDF
-    └── login_page.dart       # Login & halaman akun
+    ├── login_page.dart       # Login & halaman akun
+    └── skripsi_saya_page.dart # Status pengajuan milik mahasiswa
 test/
-└── widget_test.dart          # Tes model, util API, dan smoke test UI
+└── widget_test.dart          # Tes model, API, sesi, dan smoke test UI
 ```
 
 ## Pengujian
 
 ```bash
 flutter analyze     # harus "No issues found!"
-flutter test        # 6 tes harus lulus
+flutter test        # 14 tes harus lulus
 flutter build apk --debug
 flutter build web --release
 ```
@@ -154,13 +167,18 @@ flutter build web --release
 | Cover tidak muncul | Cek `http://localhost:3000/uploads/covers/...` di browser; pastikan file cover ada di backend. |
 | Tombol PDF tidak membuka apa pun | Pastikan `fileUrl` tidak kosong dan route `GET /api/skripsi/:id/download` mengembalikan PDF. Perangkat butuh browser/aplikasi PDF. |
 | Request menggantung lalu gagal | Timeout klien 15 detik; periksa koneksi ke backend. |
+| Login gagal "Email atau password salah" padahal benar | Pastikan role yang dipilih cocok dengan role akun (mahasiswa/kaprodi/tendik) dan akun berstatus aktif. |
+| Kembali ke aplikasi tapi sudah logout | Token kedaluwarsa atau ditolak server (401). Aplikasi otomatis menghapus sesi; silakan login lagi. |
+| "Fitur ini hanya tersedia untuk mahasiswa" di Skripsi Saya | Halaman tersebut hanya untuk role mahasiswa; kaprodi/tendik memakai versi web. |
+| Build Android gagal `Could not start ... cmake.exe ... Access is denied` | Daemon Gradle basi/terkunci antivirus. Hentikan daemon lalu build ulang: `cd android; .\gradlew --stop` (set `JAVA_HOME` ke JDK Android Studio bila perlu), lalu `flutter build apk --debug`. |
 
 ## Batasan yang diketahui
 
-- Login belum menyimpan token secara persisten (sesi hilang saat aplikasi
-  ditutup) dan belum ada halaman khusus per role.
 - Belum ada registrasi akun, unggah skripsi, pemilihan peminatan, atau alur
-  persetujuan Kaprodi di aplikasi mobile.
+  persetujuan Kaprodi di aplikasi mobile; semuanya masih melalui versi web.
+- Halaman akun kaprodi/tendik baru menampilkan profil dan arahan ke versi web.
+- Token disimpan di `SharedPreferences` (belum terenkripsi). Untuk produksi,
+  gunakan `flutter_secure_storage`.
 - Pencarian dan filter masih dilakukan di sisi klien setelah seluruh data
   katalog diunduh.
 - Build release Android masih memakai debug signing key (lihat

@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import 'pages/home_page.dart';
 import 'pages/katalog_page.dart';
 import 'pages/login_page.dart';
+import 'services/auth_service.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AuthService.instance.load();
   runApp(const RepositoryApp());
 }
 

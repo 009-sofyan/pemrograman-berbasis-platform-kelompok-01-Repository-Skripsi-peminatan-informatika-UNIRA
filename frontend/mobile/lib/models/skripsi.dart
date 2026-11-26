@@ -11,6 +11,12 @@ class Skripsi {
   final String? fileUrl;
   final DateTime? createdAt;
 
+  // Data tambahan dari endpoint pengajuan mahasiswa (`/skripsi/saya`).
+  final String? nim;
+  final String? rejectReason;
+  final String? reviewerName;
+  final DateTime? submittedAt;
+
   Skripsi({
     required this.id,
     required this.judul,
@@ -23,6 +29,10 @@ class Skripsi {
     this.coverUrl,
     this.fileUrl,
     this.createdAt,
+    this.nim,
+    this.rejectReason,
+    this.reviewerName,
+    this.submittedAt,
   });
 
   factory Skripsi.fromJson(Map<String, dynamic> json) {
@@ -38,6 +48,14 @@ class Skripsi {
       coverUrl: _asNullableString(json['coverUrl']),
       fileUrl: _asNullableString(json['fileUrl']),
       createdAt: DateTime.tryParse(_asString(json['createdAt'])),
+      nim: _asNullableString(json['nim']),
+      rejectReason: _asNullableString(
+        json['rejectReason'] ?? json['rejectionReason'],
+      ),
+      reviewerName: _asNullableString(json['reviewerName']),
+      submittedAt: DateTime.tryParse(
+        _asString(json['submittedAt'] ?? json['submissionDate']),
+      ),
     );
   }
 

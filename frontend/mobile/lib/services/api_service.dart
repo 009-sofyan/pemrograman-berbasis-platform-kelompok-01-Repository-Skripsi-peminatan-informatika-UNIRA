@@ -16,6 +16,13 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// Sesi/token tidak valid atau sudah kedaluwarsa.
+class UnauthorizedException extends ApiException {
+  UnauthorizedException([
+    super.message = 'Sesi kamu sudah berakhir. Silakan masuk kembali.',
+  ]);
+}
+
 class ApiService {
   static const Duration _timeout = Duration(seconds: 15);
 
@@ -47,40 +54,18 @@ class ApiService {
   static String get baseUrl => '$serverUrl/api';
 
   /// Mengambil data katalog skripsi publik.
-  static Future<List<Skripsi>> getSkripsi() async {
-    final uri = Uri.parse('$baseUrl/skripsi/public');
+  static Future<List<Skripsi>> getSkripsi({http.Client? client}) async {
+    final body = await _get('/skripsi/public', client: client);
+    final data = body['data'];
 
-    try {
-      final response = await http.get(uri).timeout(_timeout);
-
-      if (response.statusCode != 200) {
-        final body = _decodeObject(response.body);
-        throw ApiException(
-          body['message']?.toString() ??
-              'Gagal memuat katalog (HTTP ${response.statusCode}).',
-        );
-      }
-
-      final body = _decodeObject(response.body);
-      final data = body['data'];
-
-      if (data is! List) {
-        throw ApiException('Format data katalog dari server tidak dikenali.');
-      }
-
-      return data
-          .whereType<Map<String, dynamic>>()
-          .map(Skripsi.fromJson)
-          .toList();
-    } on ApiException {
-      rethrow;
-    } on TimeoutException {
-      throw ApiException(
-        'Koneksi ke server terlalu lama. Periksa jaringan lalu coba lagi.',
-      );
-    } catch (error) {
-      throw ApiException(pesanRamah(error));
+    if (data is! List) {
+      throw ApiException('Format data katalog dari server tidak dikenali.');
     }
+
+    return data
+        .whereType<Map<String, dynamic>>()
+        .map(Skripsi.fromJson)
+        .toList();
   }
 
   /// Login pengguna. Mengembalikan body respons berisi `token` dan `user`.
@@ -88,14 +73,17 @@ class ApiService {
     required String email,
     required String password,
     required String role,
+    http.Client? client,
   }) async {
+    final httpClient = client ?? http.Client();
     final uri = Uri.parse('$baseUrl/auth/login');
 
     try {
-      final response = await http
+      final response = await httpClient
           .post(
             uri,
             headers: {
+              'Accept': 'application/json',
               'Content-Type': 'application/json',
             },
             body: jsonEncode({
@@ -106,16 +94,9 @@ class ApiService {
           )
           .timeout(_timeout);
 
-      final body = _decodeObject(response.body);
+      final body = _handleResponse(response);
 
-      if (response.statusCode != 200) {
-        throw ApiException(
-          body['message']?.toString() ??
-              'Login gagal (HTTP ${response.statusCode}).',
-        );
-      }
-
-      if (body['token'] == null || body['user'] == null) {
+      if (body['token'] == null || body['user'] is! Map<String, dynamic>) {
         throw ApiException('Respons login dari server tidak lengkap.');
       }
 
@@ -123,10 +104,47 @@ class ApiService {
     } on ApiException {
       rethrow;
     } on TimeoutException {
-      throw ApiException('Koneksi ke server terlalu lama. Coba lagi.');
+      throw ApiException(
+        'Koneksi ke server terlalu lama. Periksa jaringan lalu coba lagi.',
+      );
     } catch (error) {
       throw ApiException(pesanRamah(error));
+    } finally {
+      if (client == null) httpClient.close();
     }
+  }
+
+  /// Mengambil profil pengguna yang sedang login.
+  static Future<Map<String, dynamic>> me({
+    required String token,
+    http.Client? client,
+  }) async {
+    final body = await _get('/auth/me', token: token, client: client);
+    final user = body['user'];
+
+    if (user is! Map<String, dynamic>) {
+      throw ApiException('Respons profil dari server tidak lengkap.');
+    }
+
+    return user;
+  }
+
+  /// Mengambil pengajuan skripsi milik mahasiswa yang sedang login.
+  /// Mengembalikan `null` bila belum ada pengajuan.
+  static Future<Skripsi?> getMySkripsi({
+    required String token,
+    http.Client? client,
+  }) async {
+    final body = await _get('/skripsi/saya', token: token, client: client);
+    final data = body['data'];
+
+    if (data == null) return null;
+
+    if (data is! Map<String, dynamic>) {
+      throw ApiException('Format data pengajuan tidak dikenali.');
+    }
+
+    return Skripsi.fromJson(data);
   }
 
   /// Mengubah path relatif dari API (mis. `/uploads/covers/x.jpg`) menjadi
@@ -167,6 +185,60 @@ class ApiService {
     }
 
     return 'Terjadi kesalahan saat menghubungi server. Silakan coba lagi.';
+  }
+
+  static Future<Map<String, dynamic>> _get(
+    String path, {
+    String? token,
+    http.Client? client,
+  }) async {
+    final httpClient = client ?? http.Client();
+    final uri = Uri.parse('$baseUrl$path');
+
+    try {
+      final response = await httpClient
+          .get(uri, headers: _headers(token: token))
+          .timeout(_timeout);
+
+      return _handleResponse(response);
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw ApiException(
+        'Koneksi ke server terlalu lama. Periksa jaringan lalu coba lagi.',
+      );
+    } catch (error) {
+      throw ApiException(pesanRamah(error));
+    } finally {
+      if (client == null) httpClient.close();
+    }
+  }
+
+  static Map<String, String> _headers({String? token}) {
+    return {
+      'Accept': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
+
+  static Map<String, dynamic> _handleResponse(http.Response response) {
+    final body = _decodeObject(response.body);
+
+    if (response.statusCode == 401) {
+      throw UnauthorizedException(
+        body['message']?.toString() ??
+            'Sesi kamu sudah berakhir. Silakan masuk kembali.',
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException(
+        body['message']?.toString() ??
+            'Permintaan gagal (HTTP ${response.statusCode}).',
+      );
+    }
+
+    return body;
   }
 
   static Map<String, dynamic> _decodeObject(String body) {

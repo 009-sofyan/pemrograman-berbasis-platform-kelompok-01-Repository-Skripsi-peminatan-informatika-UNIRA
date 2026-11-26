@@ -1,8 +1,8 @@
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../models/skripsi.dart';
 import '../services/api_service.dart';
+import '../utils/pdf_helper.dart';
 
 class DetailPage extends StatelessWidget {
   final Skripsi skripsi;
@@ -131,7 +131,10 @@ class DetailPage extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: () => _bukaPdf(context),
+                  onPressed: () => bukaPdf(
+                    context,
+                    ApiService.pdfUrl(skripsi),
+                  ),
                   icon: const Icon(Icons.picture_as_pdf_outlined),
                   label: const Text('Buka PDF Skripsi'),
                   style: ElevatedButton.styleFrom(
@@ -174,35 +177,6 @@ class DetailPage extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  /// Membuka berkas PDF di aplikasi/browser bawaan perangkat.
-  Future<void> _bukaPdf(BuildContext context) async {
-    final url = ApiService.pdfUrl(skripsi);
-    if (url.isEmpty) return;
-
-    final messenger = ScaffoldMessenger.of(context);
-
-    try {
-      final berhasil = await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      );
-
-      if (!berhasil) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Berkas PDF tidak dapat dibuka.'),
-          ),
-        );
-      }
-    } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Berkas PDF tidak dapat dibuka.'),
-        ),
-      );
-    }
   }
 
   Widget informasi(
