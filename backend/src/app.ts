@@ -1,3 +1,4 @@
+import cors from "cors";
 import express from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db/index.js";
@@ -19,6 +20,18 @@ import {
 } from "./utils/uploads.js";
 
 const app = express();
+
+app.use(cors({
+  origin: [
+    "http://localhost:5000",
+    "http://127.0.0.1:5000",
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173"
+  ],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"]
+}));
 
 app.disable("x-powered-by");
 app.set("trust proxy", getTrustProxy());
