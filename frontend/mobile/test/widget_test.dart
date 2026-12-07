@@ -7,9 +7,13 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mobile/main.dart';
+import 'package:mobile/models/dashboard.dart';
 import 'package:mobile/models/skripsi.dart';
+import 'package:mobile/pages/home_page.dart';
 import 'package:mobile/services/api_service.dart';
 import 'package:mobile/services/auth_service.dart';
+import 'package:mobile/services/pdf_service.dart';
+import 'package:mobile/widgets/peminatan_bar_chart.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -74,6 +78,44 @@ void main() {
     });
   });
 
+  group('PemetaanData', () {
+    test('data lama dipisahkan dari BI, SA, dan Belum memilih', () {
+      final data = PemetaanData.fromJson({
+        'totalMahasiswa': 5,
+        'totalMemilih': 4,
+        'data': [
+          {'peminatan': 'Business Intelligence', 'totalMahasiswa': 1},
+          {'peminatan': 'Smart Agriculture', 'totalMahasiswa': 1},
+          {'peminatan': null, 'totalMahasiswa': 1},
+          {'peminatan': 'Artificial Intelligence', 'totalMahasiswa': 1},
+          {'peminatan': 'Software Engineering', 'totalMahasiswa': 1},
+        ],
+        'byAngkatan': [
+          {
+            'angkatan': '2024',
+            'totalMahasiswa': 5,
+            'bi': 1,
+            'sa': 1,
+            'belumMemilih': 1,
+            'lainnya': 2,
+          },
+        ],
+      });
+
+      expect(data.totalMahasiswa, 5);
+      expect(data.totalBi, 1);
+      expect(data.totalSa, 1);
+      expect(data.totalBelumMemilih, 1);
+      expect(data.totalLainnya, 2);
+      expect(data.totalMemilihValid, 2);
+      expect(
+        data.peminatanLainnya.map((item) => item.peminatan),
+        containsAll(['Artificial Intelligence', 'Software Engineering']),
+      );
+      expect(data.byAngkatan.single.lainnya, 2);
+    });
+  });
+
   group('ApiService.assetUrl', () {
     test('menggabungkan path relatif dengan alamat server', () {
       expect(
@@ -130,10 +172,7 @@ void main() {
         );
       });
 
-      expect(
-        await ApiService.getMySkripsi(token: 'x', client: client),
-        isNull,
-      );
+      expect(await ApiService.getMySkripsi(token: 'x', client: client), isNull);
     });
 
     test('status 401 menjadi UnauthorizedException', () async {
@@ -154,7 +193,9 @@ void main() {
     test('login menolak respons tanpa token', () async {
       final client = MockClient((request) async {
         return http.Response(
-          jsonEncode({'user': {'nama': 'Tanpa Token'}}),
+          jsonEncode({
+            'user': {'nama': 'Tanpa Token'},
+          }),
           200,
           headers: {'content-type': 'application/json'},
         );
@@ -169,6 +210,131 @@ void main() {
         ),
         throwsA(isA<ApiException>()),
       );
+    });
+
+    test('register mengirim data mahasiswa tanpa role atau status', () async {
+      late http.Request permintaan;
+      final client = MockClient((request) async {
+        permintaan = request;
+        return http.Response(
+          jsonEncode({
+            'message': 'Pendaftaran diterima, menunggu verifikasi Tendik',
+          }),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final pesan = await ApiService.register(
+        nama: '  Siti Aminah  ',
+        email: 'Siti@Unira.AC.id',
+        password: 'rahasia123',
+        client: client,
+      );
+
+      expect(permintaan.method, 'POST');
+      expect(permintaan.url.path, '/api/auth/register');
+      expect(permintaan.headers['Authorization'], isNull);
+
+      final body = jsonDecode(permintaan.body) as Map<String, dynamic>;
+      expect(body['nama'], 'Siti Aminah');
+      expect(body['email'], 'siti@unira.ac.id');
+      expect(body['password'], 'rahasia123');
+      expect(body.containsKey('role'), isFalse);
+      expect(body.containsKey('status'), isFalse);
+      expect(pesan, contains('menunggu verifikasi Tendik'));
+    });
+
+    test('register meneruskan pesan gagal dari server', () async {
+      final client = MockClient((request) async {
+        return http.Response(
+          jsonEncode({'message': 'Email sudah terdaftar'}),
+          409,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      await expectLater(
+        ApiService.register(
+          nama: 'Siti Aminah',
+          email: 'siti@unira.ac.id',
+          password: 'rahasia123',
+          client: client,
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.message,
+            'message',
+            'Email sudah terdaftar',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('ApiService.downloadSkripsiPdf', () {
+    test('memakai token dan endpoint internal dengan progres', () async {
+      http.Request? diterima;
+      final client = MockClient((request) async {
+        diterima = request;
+        return http.Response.bytes(
+          utf8.encode('%PDF-1.4'),
+          200,
+          headers: {'content-type': 'application/pdf', 'content-length': '8'},
+        );
+      });
+
+      final progres = <double>[];
+      final bytes = await ApiService.downloadSkripsiPdf(
+        id: 7,
+        token: 'token-rahasia',
+        onProgress: progres.add,
+        client: client,
+      );
+
+      expect(diterima!.headers['Authorization'], 'Bearer token-rahasia');
+      expect(diterima!.url.path, '/api/skripsi/7/file');
+      expect(bytes, utf8.encode('%PDF-1.4'));
+      expect(progres.last, 1);
+    });
+
+    test('tanpa token memakai URL unduhan publik', () async {
+      http.Request? diterima;
+      final client = MockClient((request) async {
+        diterima = request;
+        return http.Response.bytes(
+          utf8.encode('%PDF-1.4'),
+          200,
+          headers: {'content-type': 'application/pdf', 'content-length': '8'},
+        );
+      });
+
+      final bytes = await ApiService.downloadSkripsiPdf(
+        id: 7,
+        token: null,
+        publicUrl: '/api/skripsi/7/download',
+        client: client,
+      );
+
+      expect(diterima!.headers.containsKey('Authorization'), isFalse);
+      expect(diterima!.url.path, '/api/skripsi/7/download');
+      expect(bytes, utf8.encode('%PDF-1.4'));
+    });
+  });
+
+  group('PdfService.namaBerkasAman', () {
+    test('membuat nama aman dari judul skripsi', () {
+      expect(
+        PdfService.namaBerkasAman('Sistem Informasi: Studi Kasus / UNIRA!', 12),
+        'sistem-informasi-studi-kasus-unira',
+      );
+      expect(PdfService.namaBerkasAman('   ', 12), 'skripsi-12');
+      expect(PdfService.namaBerkasAman(null, 9), 'skripsi-9');
+    });
+
+    test('membatasi panjang nama berkas', () {
+      final judul = List.filled(120, 'a').join();
+      expect(PdfService.namaBerkasAman(judul, 1).length, lessThanOrEqualTo(80));
     });
   });
 
@@ -220,6 +386,45 @@ void main() {
 
       expect(auth.isLoggedIn, isFalse);
     });
+
+    test('profil lokal tetap menimpa respons server setelah refresh', () async {
+      final auth = AuthService.instance;
+      await auth.logout();
+
+      await auth.save(
+        token: 'token-123',
+        user: {
+          'id': 9,
+          'nama': 'Nama Server',
+          'email': 'mhs@unira.ac.id',
+          'role': 'mahasiswa',
+        },
+      );
+
+      await auth.updateLocalProfile(
+        nama: 'Nama Lokal',
+        telepon: '08123456789',
+        bio: 'Bio lokal',
+      );
+
+      expect(auth.nama, 'Nama Lokal');
+      expect(auth.telepon, '08123456789');
+      expect(auth.bio, 'Bio lokal');
+
+      // Refresh dari server tidak boleh menghapus profil lokal.
+      await auth.updateUser({
+        'id': 9,
+        'nama': 'Nama Server',
+        'email': 'mhs@unira.ac.id',
+        'role': 'mahasiswa',
+      });
+
+      expect(auth.nama, 'Nama Lokal');
+      expect(auth.telepon, '08123456789');
+      expect(auth.bio, 'Bio lokal');
+
+      await auth.logout();
+    });
   });
 
   testWidgets('halaman beranda tampil tanpa error', (tester) async {
@@ -258,5 +463,186 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await tester.pump(const Duration(seconds: 16));
+  });
+
+  testWidgets('tautan Daftar Sekarang membuka formulir registrasi', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const RepositoryApp());
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Akun'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final tautan = find.text(
+      'Belum punya akun? Daftar Sekarang',
+      findRichText: true,
+    );
+    expect(tautan, findsOneWidget);
+
+    await tester.ensureVisible(tautan);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(tautan);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Daftar Akun Mahasiswa'), findsOneWidget);
+    expect(find.text('Daftar sebagai mahasiswa'), findsOneWidget);
+    expect(find.text('Nama lengkap'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Tombol kembali pada AppBar mengembalikan pengguna ke halaman login.
+    await tester.tap(find.byTooltip('Kembali ke login'));
+    await tester.pumpAndSettle();
+    expect(find.text('Masuk ke akun'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 16));
+  });
+
+  testWidgets('grafik pemetaan menampilkan angkatan dan nilai BI/SA', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PeminatanBarChart(
+            data: [
+              AngkatanStat(
+                angkatan: '2023',
+                totalMahasiswa: 10,
+                bi: 6,
+                sa: 2,
+                belumMemilih: 1,
+                lainnya: 1,
+              ),
+              AngkatanStat(
+                angkatan: '2024',
+                totalMahasiswa: 5,
+                bi: 1,
+                sa: 4,
+                belumMemilih: 0,
+                lainnya: 0,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('2023'), findsOneWidget);
+    expect(find.text('2024'), findsOneWidget);
+    expect(find.text('6'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('beranda memuat statistik dan grafik pemetaan publik', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final client = MockClient((request) async {
+      final headers = {'content-type': 'application/json; charset=utf-8'};
+      if (request.url.path == '/api/skripsi/public') {
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 1,
+                'judul': 'Skripsi BI',
+                'abstrak': 'Abstrak.',
+                'tahun': 2024,
+                'status': 'disetujui',
+                'programStudi': 'Informatika',
+                'peminatan': 'Business Intelligence',
+                'namaMahasiswa': 'Ani',
+              },
+              {
+                'id': 2,
+                'judul': 'Skripsi SA',
+                'abstrak': 'Abstrak.',
+                'tahun': 2023,
+                'status': 'disetujui',
+                'programStudi': 'Informatika',
+                'peminatan': 'Smart Agriculture',
+                'namaMahasiswa': 'Budi',
+              },
+              {
+                'id': 3,
+                'judul': 'Skripsi BI 2',
+                'abstrak': 'Abstrak.',
+                'tahun': 2023,
+                'status': 'disetujui',
+                'programStudi': 'Informatika',
+                'peminatan': 'Business Intelligence',
+                'namaMahasiswa': 'Citra',
+              },
+            ],
+          }),
+          200,
+          headers: headers,
+        );
+      }
+      if (request.url.path == '/api/pemetaan') {
+        return http.Response(
+          jsonEncode({
+            'totalMahasiswa': 15,
+            'totalMemilih': 12,
+            'data': [
+              {'peminatan': 'Business Intelligence', 'totalMahasiswa': 7},
+              {'peminatan': 'Smart Agriculture', 'totalMahasiswa': 5},
+              {'peminatan': null, 'totalMahasiswa': 2},
+              {'peminatan': 'Data lama', 'totalMahasiswa': 1},
+            ],
+            'byAngkatan': [
+              {
+                'angkatan': '2023',
+                'totalMahasiswa': 10,
+                'bi': 6,
+                'sa': 2,
+                'belumMemilih': 1,
+                'lainnya': 1,
+              },
+              {
+                'angkatan': '2024',
+                'totalMahasiswa': 5,
+                'bi': 1,
+                'sa': 4,
+                'belumMemilih': 0,
+                'lainnya': 0,
+              },
+            ],
+          }),
+          200,
+          headers: headers,
+        );
+      }
+      return http.Response(
+        '{"message":"tidak ditemukan"}',
+        404,
+        headers: headers,
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomePage(onKatalog: () {}, onLogin: () {}, client: client),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ringkasan repository'), findsOneWidget);
+    expect(find.text('Total skripsi'), findsOneWidget);
+    expect(find.text('Business Intelligence'), findsWidgets);
+    expect(find.text('Smart Agriculture'), findsWidgets);
+    expect(find.text('Pemetaan peminatan'), findsOneWidget);
+    expect(find.text('Distribusi per angkatan'), findsOneWidget);
+    expect(find.text('2023'), findsWidgets);
+    expect(find.text('2024'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 }

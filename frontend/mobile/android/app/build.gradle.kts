@@ -6,7 +6,9 @@ plugins {
 
 android {
     namespace = "com.example.mobile"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android 14.x mewajibkan compileSdk 37. SDK 37 juga
+    // tersedia di mesin pengembangan sehingga build Android tetap konsisten.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

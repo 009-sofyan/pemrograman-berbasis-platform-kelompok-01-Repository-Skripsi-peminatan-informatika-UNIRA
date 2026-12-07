@@ -49,6 +49,15 @@ class _MainPageState extends State<MainPage> {
     });
   }
 
+  /// Dashboard mahasiswa membuka katalog sebagai halaman baru agar ada
+  /// tombol kembali dan tombol back Android berfungsi. Tab Katalog pada
+  /// bottom navigation tetap tersedia seperti biasa.
+  void bukaKatalogDariDashboard() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (context) => const KatalogScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -96,7 +105,7 @@ class _MainPageState extends State<MainPage> {
               onLogin: () => pindahHalaman(2),
             ),
             const KatalogPage(),
-            const LoginPage(),
+            LoginPage(onKatalog: bukaKatalogDariDashboard),
           ],
         ),
       ),

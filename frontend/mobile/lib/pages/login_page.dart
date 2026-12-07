@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
-import 'skripsi_saya_page.dart';
+import 'dashboard/dashboard_page.dart';
+import 'registrasi_mahasiswa_page.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  const LoginPage({super.key, this.onKatalog});
+
+  final VoidCallback? onKatalog;
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -37,19 +40,21 @@ class _LoginPageState extends State<LoginPage> {
   /// Menyegarkan profil dari server bila sesi tersimpan masih valid.
   Future<void> _muatProfil() async {
     final auth = AuthService.instance;
-    if (!auth.isLoggedIn) return;
+    final session = auth.token;
+    if (session == null) return;
 
     try {
-      final user = await ApiService.me(token: auth.token!);
-      await auth.updateUser(user);
+      final user = await ApiService.me(token: session);
+      if (auth.token == session) await auth.updateUser(user);
     } on UnauthorizedException {
-      await auth.logout();
+      if (auth.token == session) await auth.logout();
     } catch (_) {
       // Biarkan sesi tersimpan tetap dipakai saat offline.
     }
   }
 
   Future<void> prosesLogin() async {
+    if (isLoading) return;
     if (emailController.text.trim().isEmpty ||
         passwordController.text.isEmpty) {
       setState(() {
@@ -106,8 +111,43 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  /// Membuka formulir registrasi mahasiswa. Bila pengguna kembali setelah
+  /// mendaftar, email diisikan otomatis dan role dipaksa mahasiswa.
+  Future<void> _bukaRegistrasi() async {
+    if (isLoading) return;
+
+    final email = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => const RegistrasiMahasiswaPage(),
+      ),
+    );
+
+    if (!mounted || email == null) return;
+
+    emailController.text = email;
+    setState(() {
+      role = 'mahasiswa';
+      errorMessage = null;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Akun $email menunggu verifikasi Tendik. '
+          'Silakan masuk setelah disetujui.',
+        ),
+        backgroundColor: const Color(0xFF49358A),
+      ),
+    );
+  }
+
   Future<void> _keluar() async {
+    emailController.clear();
     passwordController.clear();
+    setState(() {
+      errorMessage = null;
+      sembunyikanPassword = true;
+    });
     await AuthService.instance.logout();
   }
 
@@ -118,7 +158,13 @@ class _LoginPageState extends State<LoginPage> {
       builder: (context, _) {
         final auth = AuthService.instance;
 
-        return auth.isLoggedIn ? halamanAkun(auth) : halamanLogin();
+        return auth.isLoggedIn
+            ? DashboardPage(
+                auth: auth,
+                onLogout: _keluar,
+                onKatalog: widget.onKatalog,
+              )
+            : halamanLogin();
       },
     );
   }
@@ -309,150 +355,35 @@ class _LoginPageState extends State<LoginPage> {
                     ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget halamanAkun(AuthService auth) {
-    final avatar = ApiService.assetUrl(auth.avatarUrl);
-    final nama = auth.nama.isEmpty ? 'Pengguna' : auth.nama;
-    final inisial = nama.trim().isEmpty ? '?' : nama.trim()[0].toUpperCase();
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        children: [
-          CircleAvatar(
-            radius: 45,
-            backgroundColor: const Color(0xFF49358A),
-            backgroundImage: avatar.isEmpty ? null : NetworkImage(avatar),
-            child: avatar.isEmpty
-                ? Text(
-                    inisial,
-                    style: const TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  )
-                : null,
-          ),
-
-          const SizedBox(height: 20),
-
-          Text(
-            nama,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
 
           const SizedBox(height: 6),
 
-          Text(
-            auth.email,
-            style: const TextStyle(
-              color: Color(0xFFA5A8C5),
-            ),
-          ),
-
-          const SizedBox(height: 12),
-
-          Chip(
-            label: Text(_labelRole(auth.role).toUpperCase()),
-          ),
-
-          const SizedBox(height: 28),
-
-          if (auth.role == 'mahasiswa') ...[
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const SkripsiSayaPage(),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.assignment_outlined),
-                label: const Text('Skripsi Saya'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF8054ED),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
+          Center(
+            child: TextButton(
+              onPressed: isLoading ? null : _bukaRegistrasi,
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFB39AFF),
               ),
-            ),
-            const SizedBox(height: 16),
-          ] else ...[
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF14162B),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: const Color(0xFF30334A),
-                ),
-              ),
-              child: const Row(
-                children: [
-                  Icon(
-                    Icons.info_outline,
-                    color: Color(0xFFB39AFF),
-                  ),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Fitur pengelolaan (verifikasi & persetujuan) '
-                      'tersedia di versi web.',
+              child: Text.rich(
+                TextSpan(
+                  text: 'Belum punya akun? ',
+                  style: const TextStyle(color: Color(0xFFA5A8C5)),
+                  children: const [
+                    TextSpan(
+                      text: 'Daftar Sekarang',
                       style: TextStyle(
-                        color: Color(0xFFA5A8C5),
+                        color: Color(0xFFB39AFF),
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _keluar,
-              icon: const Icon(Icons.logout),
-              label: const Text('Keluar'),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
+                  ],
+                ),
               ),
             ),
           ),
         ],
       ),
     );
-  }
-
-  String _labelRole(String role) {
-    switch (role) {
-      case 'mahasiswa':
-        return 'Mahasiswa';
-      case 'kaprodi':
-        return 'Kaprodi';
-      case 'tendik':
-        return 'Tendik';
-      default:
-        return role.isEmpty ? '-' : role;
-    }
   }
 
   Widget pilihanRole(String label, String value) {
@@ -465,7 +396,8 @@ class _LoginPageState extends State<LoginPage> {
           ? null
           : (_) {
               setState(() {
-                role = value;
+                 role = value;
+                 errorMessage = null;
               });
             },
     );

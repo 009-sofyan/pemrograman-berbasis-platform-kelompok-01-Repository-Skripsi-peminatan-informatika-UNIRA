@@ -3,6 +3,30 @@ import '../models/skripsi.dart';
 import '../services/api_service.dart';
 import 'detail_page.dart';
 
+/// Katalog sebagai halaman mandiri (bukan tab), sehingga memiliki AppBar
+/// dengan tombol kembali dan mendukung tombol back Android.
+class KatalogScreen extends StatelessWidget {
+  const KatalogScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0C0E20),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF14162B),
+        foregroundColor: Colors.white,
+        leading: IconButton(
+          tooltip: 'Kembali ke dashboard',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back),
+        ),
+        title: const Text('Katalog Skripsi'),
+      ),
+      body: const SafeArea(child: KatalogPage()),
+    );
+  }
+}
+
 class KatalogPage extends StatefulWidget {
   const KatalogPage({super.key});
 

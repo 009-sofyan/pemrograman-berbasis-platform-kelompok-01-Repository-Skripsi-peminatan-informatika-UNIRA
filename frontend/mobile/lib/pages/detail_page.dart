@@ -2,7 +2,9 @@
 import 'package:flutter/material.dart';
 import '../models/skripsi.dart';
 import '../services/api_service.dart';
-import '../utils/pdf_helper.dart';
+import '../utils/format.dart';
+import '../widgets/dashboard_ui.dart';
+import '../widgets/pdf_action_buttons.dart';
 
 class DetailPage extends StatelessWidget {
   final Skripsi skripsi;
@@ -120,31 +122,88 @@ class DetailPage extends StatelessWidget {
                   informasi(
                     Icons.verified_outlined,
                     'Status',
-                    skripsi.status,
+                    labelStatusSkripsi(skripsi.status),
                   ),
+                  if ((skripsi.nim ?? '').isNotEmpty)
+                    informasi(Icons.badge_outlined, 'NIM', skripsi.nim!),
+                  informasi(
+                    Icons.event_available_outlined,
+                    'Diajukan',
+                    formatTanggal(skripsi.submittedAt ?? skripsi.createdAt),
+                  ),
+                  if (skripsi.reviewerName != null)
+                    informasi(
+                      Icons.fact_check_outlined,
+                      'Ditinjau oleh',
+                      skripsi.reviewerName!,
+                    ),
+                  if (skripsi.reviewedAt != null)
+                    informasi(
+                      Icons.event_note_outlined,
+                      'Tanggal keputusan',
+                      formatTanggal(skripsi.reviewedAt),
+                    ),
+                  if (skripsi.pdfFileName != null)
+                    informasi(
+                      Icons.picture_as_pdf_outlined,
+                      'Berkas PDF',
+                      skripsi.pdfFileName!,
+                    ),
                 ],
               ),
             ),
+
+            if ((skripsi.rejectReason ?? '').isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF48252F),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          color: Color(0xFFFFC9C9),
+                          size: 18,
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Alasan penolakan',
+                          style: TextStyle(
+                            color: Color(0xFFFFC9C9),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      skripsi.rejectReason!,
+                      style: const TextStyle(
+                        color: Color(0xFFFFC9C9),
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             if (ApiService.pdfUrl(skripsi).isNotEmpty) ...[
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () => bukaPdf(
-                    context,
-                    ApiService.pdfUrl(skripsi),
-                  ),
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  label: const Text('Buka PDF Skripsi'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF8054ED),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
+                child: PdfActionButtons(
+                  skripsiId: skripsi.id,
+                  judul: skripsi.judul,
+                  publicUrl: ApiService.pdfUrl(skripsi),
+                  stack: true,
                 ),
               ),
             ],
@@ -163,7 +222,9 @@ class DetailPage extends StatelessWidget {
             const SizedBox(height: 12),
 
             Text(
-              skripsi.abstrak,
+              skripsi.abstrak.trim().isEmpty
+                  ? 'Abstrak belum diisi oleh mahasiswa.'
+                  : skripsi.abstrak,
               textAlign: TextAlign.justify,
               style: const TextStyle(
                 color: Color(0xFFA5A8C5),

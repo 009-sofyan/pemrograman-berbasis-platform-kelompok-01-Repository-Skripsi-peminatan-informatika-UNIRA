@@ -16,6 +16,14 @@ class Skripsi {
   final String? rejectReason;
   final String? reviewerName;
   final DateTime? submittedAt;
+  final String? emailMahasiswa;
+  final String? avatarUrl;
+  final DateTime? reviewedAt;
+  final DateTime? updatedAt;
+
+  // Metadata PDF (disediakan endpoint `/skripsi/saya`).
+  final String? pdfFileName;
+  final int? pdfSize;
 
   Skripsi({
     required this.id,
@@ -33,6 +41,12 @@ class Skripsi {
     this.rejectReason,
     this.reviewerName,
     this.submittedAt,
+    this.emailMahasiswa,
+    this.avatarUrl,
+    this.reviewedAt,
+    this.updatedAt,
+    this.pdfFileName,
+    this.pdfSize,
   });
 
   factory Skripsi.fromJson(Map<String, dynamic> json) {
@@ -56,6 +70,12 @@ class Skripsi {
       submittedAt: DateTime.tryParse(
         _asString(json['submittedAt'] ?? json['submissionDate']),
       ),
+      emailMahasiswa: _asNullableString(json['emailMahasiswa']),
+      avatarUrl: _asNullableString(json['avatarUrl']),
+      reviewedAt: DateTime.tryParse(_asString(json['reviewedAt'])),
+      updatedAt: DateTime.tryParse(_asString(json['updatedAt'])),
+      pdfFileName: _asNullableString(json['pdfFileName']),
+      pdfSize: json['pdfSize'] == null ? null : _asInt(json['pdfSize']),
     );
   }
 

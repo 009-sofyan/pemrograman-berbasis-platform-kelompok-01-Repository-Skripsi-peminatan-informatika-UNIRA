@@ -37,6 +37,15 @@ dependencies:
   http: ^1.6.0
   url_launcher: ^6.3.3
   shared_preferences: ^2.5.6
+  file_picker: ^13.4.1
+  http_parser: ^4.1.2
+  path_provider: ^2.1.6
+  # Dipin ke 2.6.6: versi 2.7+ memakai Dart native assets yang mewajibkan
+  # toolchain C di mesin pengembang. 2.6.6 tetap memakai PDFium siap pakai
+  # sehingga `flutter test` dan build Android berjalan tanpa MSVC.
+  pdfrx: 2.6.6
+  file_saver: ^0.7.0
+  permission_handler: ^13.0.2
 
 dev_dependencies:
   flutter_test:
