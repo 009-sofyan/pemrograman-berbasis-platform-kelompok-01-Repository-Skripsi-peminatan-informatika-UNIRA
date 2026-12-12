@@ -6,7 +6,10 @@ import { eq } from "drizzle-orm";
 import { getJwtExpiresIn, getJwtSecret } from "../config/env.js";
 import { db } from "../db/index.js";
 import { users } from "../db/users.js";
-import { toPublicAvatarUrl } from "../utils/uploads.js";
+import {
+  composeUserProfile,
+  getUserProfileRow,
+} from "../services/profileService.js";
 import type {
   LoginInput,
   RegisterInput,
@@ -114,11 +117,20 @@ export async function login(
       });
     }
 
+    const profileRow = await getUserProfileRow(dataUser.id);
+
+    if (!profileRow) {
+      return res.status(401).json({
+        message: "Sesi tidak valid. Silakan login kembali.",
+      });
+    }
+
     const token = jwt.sign(
       {
         id: dataUser.id,
         email: dataUser.email,
         role: dataUser.role,
+        authProvider: "local",
       },
       getJwtSecret(),
       {
@@ -132,13 +144,7 @@ export async function login(
     return res.status(200).json({
       message: "Login berhasil",
       token,
-      user: {
-        id: dataUser.id,
-        nama: dataUser.nama,
-        email: dataUser.email,
-        role: dataUser.role,
-        avatarUrl: toPublicAvatarUrl(dataUser.avatarUrl),
-      },
+      user: composeUserProfile(profileRow, null),
     });
   } catch (error) {
     next(error);

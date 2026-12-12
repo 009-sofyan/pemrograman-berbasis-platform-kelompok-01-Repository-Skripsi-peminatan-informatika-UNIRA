@@ -47,6 +47,16 @@ export const authRateLimitConfig = {
             isProduction ? 5 : 20
         ),
     },
+    simat: {
+        windowMs: readPositiveInt(
+            "SIMAT_RATE_LIMIT_WINDOW_MS",
+            FIFTEEN_MINUTES
+        ),
+        limit: readPositiveInt(
+            "SIMAT_RATE_LIMIT_MAX",
+            isProduction ? 10 : 50
+        ),
+    },
 } as const;
 
 /**

@@ -13,7 +13,11 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seeds/seedMahasiswa.ts",
-    "test": "tsx --test --test-concurrency=1 test/security.test.ts test/rate-limit.test.ts test/cover.test.ts test/download.test.ts test/my-skripsi.test.ts test/registration.test.ts test/registration-rate-limit.test.ts"
+    "db:seed:web-test": "tsx src/db/seeds/seedWebTest.ts",
+    "db:seed:web-test:roles": "tsx src/db/seeds/seedWebTestRoles.ts",
+    "test": "tsx --test --test-concurrency=1 test/security.test.ts test/rate-limit.test.ts test/cover.test.ts test/download.test.ts test/my-skripsi.test.ts test/registration.test.ts test/registration-rate-limit.test.ts test/simat-validation.test.ts test/simat-http-client.test.ts test/simat-auth.test.ts test/simat-profile.test.ts test/simat-photo.test.ts",
+    "test:simat": "tsx --test --test-concurrency=1 test/simat-validation.test.ts test/simat-http-client.test.ts test/simat-auth.test.ts test/simat-profile.test.ts test/simat-photo.test.ts",
+    "simat:diagnose": "tsx src/scripts/simatDiagnose.ts"
   },
   "repository": {
     "type": "git",

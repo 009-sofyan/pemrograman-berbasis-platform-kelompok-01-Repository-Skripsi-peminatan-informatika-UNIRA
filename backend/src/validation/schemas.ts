@@ -97,6 +97,23 @@ export const loginSchema = z
     })
     .strict();
 
+/**
+ * Login SIMAT hanya menerima NIM dan password. Password tidak pernah disimpan
+ * maupun dicatat; validasi hanya membatasi ukuran payload.
+ */
+export const simatLoginSchema = z
+    .object({
+        nim: z
+            .string({ error: "NIM wajib diisi" })
+            .trim()
+            .regex(/^\d{5,20}$/, "NIM harus terdiri dari 5-20 digit angka"),
+        password: z
+            .string({ error: "Password SIMAT wajib diisi" })
+            .min(1, "Password SIMAT wajib diisi")
+            .max(256, "Password SIMAT terlalu panjang"),
+    })
+    .strict();
+
 export const idParamSchema = z.object({
     id: z
         .string({ error: "ID tidak valid" })
@@ -308,6 +325,7 @@ export const emptyBodySchema = z.preprocess(
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type SimatLoginInput = z.infer<typeof simatLoginSchema>;
 export type CreateMahasiswaInput = z.infer<typeof createMahasiswaSchema>;
 export type UpdateMahasiswaInput = z.infer<typeof updateMahasiswaSchema>;
 export type PilihPeminatanInput = z.infer<typeof pilihPeminatanSchema>;

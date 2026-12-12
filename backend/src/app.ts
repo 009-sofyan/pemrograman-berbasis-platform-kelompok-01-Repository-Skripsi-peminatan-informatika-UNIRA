@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { db } from "./db/index.js";
 import { getTrustProxy } from "./config/env.js";
 import authRoutes from "./routes/authRoutes.js";
+import simatRoutes from "./routes/simatRoutes.js";
 import skripsiRoutes from "./routes/skripsiRoutes.js";
 import mahasiswaRoutes from "./routes/mahasiswaRoutes.js";
 import persetujuanRoutes from "./routes/persetujuanRoutes.js";
@@ -98,6 +99,7 @@ app.use(
 
 app.use("/api", apiRateLimiter);
 
+app.use("/api/auth/simat", simatRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/skripsi", skripsiRoutes);

@@ -228,18 +228,28 @@ test("login menerima kredensial benar dan menolak password salah", async () => {
         createdAt: new Date(),
     };
 
+    interface QueryChain {
+        from: () => QueryChain;
+        leftJoin: () => QueryChain;
+        where: () => QueryChain;
+        limit: () => Promise<unknown[]>;
+    }
+
     const mutableDb = db as unknown as {
         select: (...args: unknown[]) => unknown;
     };
     const originalSelect = mutableDb.select;
 
-    mutableDb.select = () => ({
-        from: () => ({
-            where: () => ({
-                limit: async () => [fakeUser],
-            }),
-        }),
-    });
+    // Login kini juga mengambil profil (left join ke mahasiswa), sehingga
+    // stub harus mendukung seluruh rantai query yang dipakai controller.
+    const queryChain: QueryChain = {
+        from: () => queryChain,
+        leftJoin: () => queryChain,
+        where: () => queryChain,
+        limit: async () => [fakeUser],
+    };
+
+    mutableDb.select = () => queryChain;
 
     const miniApp = express();
     miniApp.use(express.json());

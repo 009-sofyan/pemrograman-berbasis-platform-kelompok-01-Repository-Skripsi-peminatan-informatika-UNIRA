@@ -3,8 +3,34 @@ import bcrypt from "bcrypt";
 import { db, pool } from "../index.js";
 import { users } from "../users.js";
 
+const TEST_DATABASE_NAME = "repository_skripsi_ftunira_test";
+
+/**
+ * Akun demo hanya boleh dibuat pada database pengujian. Seed ini tidak boleh
+ * dijalankan saat NODE_ENV=production maupun pada database utama.
+ */
+function ensureTestDatabase(): void {
+  const nodeEnv = (process.env.NODE_ENV ?? "").trim().toLowerCase();
+
+  if (nodeEnv === "production") {
+    throw new Error(
+      "Seed akun demo dibatalkan: tidak boleh dijalankan saat NODE_ENV=production."
+    );
+  }
+
+  const database = (process.env.DB_NAME ?? "").trim().toLowerCase();
+
+  if (database !== TEST_DATABASE_NAME) {
+    throw new Error(
+      `Seed akun demo dibatalkan: DB_NAME harus persis "${TEST_DATABASE_NAME}".`
+    );
+  }
+}
+
 async function seedUsers() {
   try {
+    ensureTestDatabase();
+
     const akun = [
       {
         nama: "Admin Tendik",

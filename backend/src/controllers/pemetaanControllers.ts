@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { count } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { mahasiswa } from "../db/mahasiswa.js";
+import { getAngkatan } from "../utils/angkatan.js";
 
 const BUSINESS_INTELLIGENCE = "Business Intelligence";
 const SMART_AGRICULTURE = "Smart Agriculture";
@@ -14,21 +15,6 @@ interface AngkatanStat {
   sa: number;
   belumMemilih: number;
   lainnya: number;
-}
-
-/**
- * Angkatan tidak disimpan sebagai kolom tersendiri. Nilai diturunkan dari NIM
- * dengan aturan yang sama seperti filter angkatan di halaman Data Mahasiswa.
- */
-function getAngkatan(nim: string): string | null {
-  const value = nim.trim();
-  const fullYear = value.match(/^(20\d{2})/);
-  if (fullYear?.[1]) return fullYear[1];
-
-  const shortYear = value.match(/^(\d{2})/);
-  if (shortYear?.[1]) return `20${shortYear[1]}`;
-
-  return null;
 }
 
 export const getPemetaanPeminatan = async (

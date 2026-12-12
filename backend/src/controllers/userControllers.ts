@@ -3,6 +3,10 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { users } from "../db/users.js";
 import type { AuthRequest } from "../middlewares/authMiddleware.js";
+import {
+    composeUserProfile,
+    getUserProfileRow,
+} from "../services/profileService.js";
 import { hasValidImageMagicBytes } from "../utils/imageValidation.js";
 import {
     deleteStoredAvatarFile,
@@ -22,20 +26,9 @@ export async function getProfile(
       });
     }
 
-    const [user] = await db
-      .select({
-        id: users.id,
-        nama: users.nama,
-        email: users.email,
-        role: users.role,
-        avatarUrl: users.avatarUrl,
-        createdAt: users.createdAt,
-      })
-      .from(users)
-      .where(eq(users.id, req.user.id))
-      .limit(1);
+    const profileRow = await getUserProfileRow(req.user.id);
 
-    if (!user) {
+    if (!profileRow) {
       return res.status(404).json({
         message: "Pengguna tidak ditemukan",
       });
@@ -43,10 +36,7 @@ export async function getProfile(
 
     return res.status(200).json({
       message: "Profil pengguna berhasil diambil",
-      user: {
-        ...user,
-        avatarUrl: toPublicAvatarUrl(user.avatarUrl),
-      },
+      user: composeUserProfile(profileRow, req.user.simat ?? null),
     });
   } catch (error) {
     console.error("Gagal mengambil profil:", error);

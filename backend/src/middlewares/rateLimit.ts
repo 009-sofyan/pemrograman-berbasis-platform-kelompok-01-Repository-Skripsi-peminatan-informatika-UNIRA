@@ -11,6 +11,11 @@ function normalizedEmail(req: Request): string {
     return typeof email === "string" ? email.trim().toLowerCase() : "";
 }
 
+function normalizedNim(req: Request): string {
+    const nim = (req.body as { nim?: unknown } | undefined)?.nim;
+    return typeof nim === "string" ? nim.trim() : "";
+}
+
 function clientIp(req: Request): string {
     return ipKeyGenerator(req.ip ?? "unknown");
 }
@@ -61,6 +66,27 @@ export const loginRateLimiter = rateLimit({
     },
     handler: rateLimitHandler(
         "Terlalu banyak percobaan login. Silakan coba lagi nanti."
+    ),
+});
+
+/**
+ * Login SIMAT dibatasi per kombinasi IP + NIM. Hanya percobaan gagal yang
+ * dihitung agar pengguna yang berhasil tidak menghabiskan kuota.
+ */
+export const simatLoginRateLimiter = rateLimit({
+    windowMs: authRateLimitConfig.simat.windowMs,
+    limit: authRateLimitConfig.simat.limit,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => {
+        const nim = normalizedNim(req);
+        const ip = clientIp(req);
+
+        return nim ? `${ip}:${nim}` : ip;
+    },
+    handler: rateLimitHandler(
+        "Terlalu banyak percobaan login SIMAT. Silakan coba lagi nanti."
     ),
 });
 

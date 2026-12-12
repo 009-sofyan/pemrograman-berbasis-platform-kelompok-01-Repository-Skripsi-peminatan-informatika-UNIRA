@@ -1,5 +1,6 @@
 import app from "./app.js";
 import { validateEnvironment } from "./config/env.js";
+import { validateSimatConfig } from "./config/simat.js";
 
 process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection:", reason);
@@ -7,6 +8,7 @@ process.on("unhandledRejection", (reason) => {
 
 try {
   validateEnvironment();
+  validateSimatConfig();
 
   const port = Number(process.env.PORT ?? 3000);
 
