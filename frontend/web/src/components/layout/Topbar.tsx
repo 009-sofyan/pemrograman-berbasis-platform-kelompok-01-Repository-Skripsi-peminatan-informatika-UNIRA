@@ -18,6 +18,10 @@ import { cn } from "../../lib/cn";
 import { formatDate } from "../../lib/format";
 import { Avatar } from "../ui/Avatar";
 import { Badge } from "../ui/Badge";
+import {
+  SimatIdentityBadge,
+  simatBadgeMode,
+} from "../ui/SimatIdentityBadge";
 
 const ROLE_ICON = {
   mahasiswa: GraduationCap,
@@ -26,7 +30,7 @@ const ROLE_ICON = {
 };
 
 export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
-  const { user, logout } = useAuth();
+  const { user, logout, simatConfig } = useAuth();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -40,6 +44,8 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
   const isDetail = basePath === "/repository" && segments.length > 1;
   const RoleIcon = ROLE_ICON[user.role];
   const roleMeta = ROLE_META[user.role];
+  const simatMode = simatBadgeMode(user, simatConfig?.mode);
+  const isSimat = Boolean(simatMode);
 
   return (
     <header className="relative z-40 flex h-16 items-center gap-3 rounded-panel border border-white/10 bg-canvas-elevated/90 px-2.5 shadow-soft backdrop-blur-xl sm:px-4">
@@ -86,6 +92,14 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
         {roleMeta.label}
       </Badge>
 
+      {isSimat ? (
+        <SimatIdentityBadge
+          mode={simatMode}
+          size="sm"
+          className="hidden lg:inline-flex"
+        />
+      ) : null}
+
       <div className="relative" ref={menuRef}>
         <button
           type="button"
@@ -124,12 +138,23 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-ink">{user.nama}</p>
                   <p className="truncate text-[11px] text-ink-soft">{user.email}</p>
+                  {isSimat ? (
+                    <p className="mt-0.5 truncate text-[10px] text-ink-faint">
+                      {user.nim ?? "NIM belum tersedia"} ·{" "}
+                      {user.programStudi ?? "Program studi belum tersedia"}
+                    </p>
+                  ) : null}
                 </div>
               </div>
-              <Badge tone={roleMeta.tone} size="xs" className="mt-3">
-                <RoleIcon className="size-3" />
-                {roleMeta.label}
-              </Badge>
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <Badge tone={roleMeta.tone} size="xs">
+                  <RoleIcon className="size-3" />
+                  {roleMeta.label}
+                </Badge>
+                {isSimat ? (
+                  <SimatIdentityBadge mode={simatMode} size="xs" />
+                ) : null}
+              </div>
             </div>
             <div className="p-1.5">
               <Link

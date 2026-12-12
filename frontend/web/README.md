@@ -30,7 +30,7 @@ Frontend web untuk **Repository Skripsi & Pemetaan Peminatan Informatika UNIRA**
 
 - Node.js 20+ dan npm.
 - Backend Express berjalan di `http://localhost:3000`.
-- MySQL dengan database `repository_skripsi_ftUnira` sesuai konfigurasi backend.
+- MySQL dengan database sesuai konfigurasi backend (`backend/.env`).
 - Internet untuk memuat font Plus Jakarta Sans dari Google Fonts (fallback tetap tersedia).
 
 ## Menjalankan
@@ -93,13 +93,15 @@ VITE_API_ORIGIN=https://api.contoh.ac.id
 
 ## Akun Demo
 
-Mengikuti `backend/src/db/seeds/seedRoleUsers.ts`:
+Mengikuti `backend/src/db/seeds/seedRoleUsers.ts`. Akun demo hanya dibuat pada
+database pengujian; password ditetapkan lewat konfigurasi lokal seed dan tidak
+dipublikasikan di dokumentasi.
 
 | Peran | Email | Password |
 | --- | --- | --- |
-| Tendik | `tendik@unira.com` | `tendik123` |
-| Kaprodi | `kaprodi@unira.com` | `kaprodi123` |
-| Mahasiswa | `mahasiswa@unira.ac.id` | `121212` |
+| Tendik | `tendik@unira.com` | ditetapkan oleh seed lokal |
+| Kaprodi | `kaprodi@unira.com` | ditetapkan oleh seed lokal |
+| Mahasiswa | `mahasiswa@unira.ac.id` | ditetapkan oleh seed lokal |
 
 Catatan: akun mahasiswa demo belum memiliki data akademik. Tambahkan NIM dan program studi melalui akun Tendik sebelum mencoba pengajuan skripsi.
 

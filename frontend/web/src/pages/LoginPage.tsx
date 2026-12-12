@@ -17,7 +17,9 @@ import {
   Clock3,
   Eye,
   EyeOff,
+  FlaskConical,
   GraduationCap,
+  Hash,
   LockKeyhole,
   Mail,
   ShieldCheck,
@@ -25,7 +27,11 @@ import {
   Sprout,
   XCircle,
 } from "lucide-react";
-import { RoleMismatchError, useAuth } from "../contexts/AuthContext";
+import {
+  RoleMismatchError,
+  SimatPendingError,
+  useAuth,
+} from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { useApiQuery } from "../hooks/useApiQuery";
 import { pemetaanService } from "../services/dashboardService";
@@ -57,17 +63,33 @@ const ROLE_HELP: Record<Role, string> = {
   tendik: "Masuk dengan email dinas yang terhubung dengan NIP kamu.",
 };
 
-type LoginErrorKind = "auth" | "pending" | "rejected" | "role";
+type LoginErrorKind =
+  | "auth"
+  | "pending"
+  | "unverified"
+  | "rejected"
+  | "role"
+  | "review";
+
+type LoginMethod = "local" | "simat";
 
 const LOGIN_ERROR_TITLE: Record<LoginErrorKind, string> = {
   auth: "Gagal masuk",
   pending: "Menunggu verifikasi Tendik",
+  unverified: "Profil belum terverifikasi",
   rejected: "Pendaftaran akun ditolak",
   role: "Role tidak sesuai",
+  review: "Perlu peninjauan Tendik",
 };
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const {
+    login,
+    loginSimat,
+    simatConfig,
+    simatConfigLoading,
+    refreshSimatConfig,
+  } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -76,16 +98,20 @@ export default function LoginPage() {
     (location.state as { registeredEmail?: string } | null)?.registeredEmail ?? "";
   const justRegistered = Boolean(registeredEmail);
   const [email, setEmail] = useState(registeredEmail);
+  const [nim, setNim] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("mahasiswa");
+  const [method, setMethod] = useState<LoginMethod>("local");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorKind, setErrorKind] = useState<LoginErrorKind>("auth");
   const [shake, setShake] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>(
-    {},
-  );
+  const [fieldErrors, setFieldErrors] = useState<{
+    email?: string;
+    nim?: string;
+    password?: string;
+  }>({});
   const [viewportHeight, setViewportHeight] = useState(() =>
     typeof window === "undefined" ? 900 : window.innerHeight,
   );
@@ -106,11 +132,31 @@ export default function LoginPage() {
   const maxYears = viewportHeight < 720 ? 3 : viewportHeight < 880 ? 4 : 5;
   const pemetaan = useApiQuery(() => pemetaanService.get(), []);
 
+  const simatReady = simatConfig?.enabled === true;
+  const simatSelected = role === "mahasiswa" && method === "simat";
+
+  useEffect(() => {
+    if (method === "simat" && !simatReady) {
+      setMethod("local");
+    }
+  }, [method, simatReady]);
+
   const selectRole = (next: Role) => {
     setRole(next);
+    if (next !== "mahasiswa") setMethod("local");
     setError(null);
     setErrorKind("auth");
     setFieldErrors({});
+  };
+
+  const selectMethod = (next: LoginMethod) => {
+    if (next === "simat" && !simatReady) return;
+    setMethod(next);
+    setError(null);
+    setErrorKind("auth");
+    setFieldErrors({});
+    setShowPassword(false);
+    setPassword("");
   };
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -141,14 +187,23 @@ export default function LoginPage() {
     setError(null);
     setErrorKind("auth");
 
-    const nextErrors: { email?: string; password?: string } = {};
-    if (!email.trim()) {
+    const nextErrors: { email?: string; nim?: string; password?: string } = {};
+    if (simatSelected) {
+      const trimmedNim = nim.trim();
+      if (!trimmedNim) {
+        nextErrors.nim = "NIM wajib diisi";
+      } else if (!/^\d{5,20}$/.test(trimmedNim)) {
+        nextErrors.nim = "NIM harus terdiri dari 5–20 digit angka";
+      }
+    } else if (!email.trim()) {
       nextErrors.email = "Email wajib diisi";
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       nextErrors.email = "Format email tidak valid";
     }
     if (!password) {
-      nextErrors.password = "Password wajib diisi";
+      nextErrors.password = simatSelected
+        ? "Password SIMAT wajib diisi"
+        : "Password wajib diisi";
     }
 
     setFieldErrors(nextErrors);
@@ -159,6 +214,19 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
+      if (simatSelected) {
+        const user = await loginSimat({ nim: nim.trim(), password });
+        const firstName = user.nama.split(" ")[0] ?? user.nama;
+        toast.success(
+          `Selamat datang, ${firstName}!`,
+          simatConfig?.mode === "mock"
+            ? "Login berhasil pada mode simulasi SIMAT. Identitas belum terverifikasi resmi."
+            : "Identitas kamu berhasil diverifikasi melalui SIMAT UNIRA.",
+        );
+        navigate(ROLE_LANDING[user.role], { replace: true });
+        return;
+      }
+
       const user = await login({
         email: email.trim().toLowerCase(),
         password,
@@ -171,18 +239,32 @@ export default function LoginPage() {
       );
       navigate(ROLE_LANDING[user.role], { replace: true });
     } catch (err) {
-      const message = getApiErrorMessage(err, "Email atau password salah.");
+      const fallback = simatSelected
+        ? "NIM atau password SIMAT salah."
+        : "Email atau password salah.";
+      const message = getApiErrorMessage(err, fallback);
       const mismatch =
-        err instanceof RoleMismatchError || /role\s+tidak\s+sesuai/i.test(message);
-      const pending = /menunggu verifikasi tendik/i.test(message);
+        !simatSelected &&
+        (err instanceof RoleMismatchError || /role\s+tidak\s+sesuai/i.test(message));
+      const pending =
+        err instanceof SimatPendingError || /menunggu verifikasi tendik/i.test(message);
+      // Token SIMAT diterima, tetapi profil belum dapat diverifikasi. Tidak ada
+      // sesi Repository yang dibuat; tampilkan sebagai peringatan, bukan salah
+      // kredensial.
+      const unverified = /autentikasi\s+simat\s+berhasil/i.test(message);
       const rejected = /ditolak oleh tendik/i.test(message);
+      const review = /peninjauan|hubungi tendik/i.test(message);
       const kind: LoginErrorKind = pending
         ? "pending"
-        : rejected
-          ? "rejected"
-          : mismatch
-            ? "role"
-            : "auth";
+        : unverified
+          ? "unverified"
+          : rejected
+            ? "rejected"
+            : mismatch
+              ? "role"
+              : review
+                ? "review"
+                : "auth";
       const visibleMessage = mismatch
         ? `Akun ini bukan terdaftar sebagai ${ROLE_META[role].label}. Coba pilih role lain.`
         : message;
@@ -352,16 +434,22 @@ export default function LoginPage() {
 
             {error ? (
               <Callout
-                variant={errorKind === "pending" ? "warning" : "danger"}
+                variant={
+                  errorKind === "pending" || errorKind === "unverified"
+                    ? "warning"
+                    : "danger"
+                }
                 role="alert"
                 className="mt-5 animate-slide-up"
                 title={LOGIN_ERROR_TITLE[errorKind]}
                 icon={
                   errorKind === "pending"
                     ? Clock3
-                    : errorKind === "rejected"
-                      ? XCircle
-                      : AlertCircle
+                    : errorKind === "unverified"
+                      ? ShieldCheck
+                      : errorKind === "rejected"
+                        ? XCircle
+                        : AlertCircle
                 }
               >
                 {error}
@@ -440,28 +528,136 @@ export default function LoginPage() {
                 </p>
               </div>
 
+              {role === "mahasiswa" ? (
+                <div className="rounded-input border border-navy-100 bg-canvas-soft/70 p-2">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-ink-faint">
+                      Metode login mahasiswa
+                    </p>
+                    {simatReady ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-200">
+                        <span className="size-1.5 rounded-full bg-cyan-300" />
+                        SIMAT aktif
+                      </span>
+                    ) : null}
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Pilih metode login mahasiswa"
+                    className="mt-1.5 grid grid-cols-2 gap-1.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectMethod("local")}
+                      aria-pressed={method === "local"}
+                      className={cn(
+                        "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition",
+                        method === "local"
+                          ? "bg-[#F3F5FF] text-[#070812] shadow-[0_10px_28px_-18px_rgba(165,180,252,0.8)]"
+                          : "text-slate-400 hover:bg-white/[0.06] hover:text-white",
+                      )}
+                    >
+                      <Mail className="size-3.5" />
+                      Akun Lokal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectMethod("simat")}
+                      disabled={!simatReady}
+                      aria-pressed={method === "simat"}
+                      className={cn(
+                        "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-45",
+                        method === "simat"
+                          ? "bg-[#F3F5FF] text-[#070812] shadow-[0_10px_28px_-18px_rgba(165,180,252,0.8)]"
+                          : "text-slate-400 hover:bg-white/[0.06] hover:text-white",
+                      )}
+                    >
+                      <ShieldCheck className="size-3.5" />
+                      SIMAT UNIRA
+                    </button>
+                  </div>
+
+                  {simatConfigLoading ? (
+                    <p className="mt-2 inline-flex items-center gap-1.5 px-0.5 text-[10px] text-ink-faint">
+                      <span className="size-1.5 animate-pulse rounded-full bg-slate-400" />
+                      Memeriksa ketersediaan login SIMAT…
+                    </p>
+                  ) : !simatReady ? (
+                    <p className="mt-2 flex items-start gap-1.5 px-0.5 text-[10px] leading-relaxed text-ink-faint">
+                      <AlertCircle className="mt-0.5 size-3 shrink-0 text-amber-500" />
+                      <span>
+                        Login SIMAT UNIRA belum diaktifkan. Gunakan akun lokal
+                        Repository atau{" "}
+                        <button
+                          type="button"
+                          onClick={() => void refreshSimatConfig()}
+                          className="font-bold text-primary-600 underline-offset-2 hover:underline"
+                        >
+                          periksa ulang
+                        </button>{" "}
+                        jika fitur ini seharusnya tersedia.
+                      </span>
+                    </p>
+                  ) : simatConfig?.mode === "mock" ? (
+                    <p className="mt-2 flex items-start gap-1.5 px-0.5 text-[10px] leading-relaxed text-amber-300">
+                      <FlaskConical className="mt-0.5 size-3 shrink-0" />
+                      Mode simulasi: kredensial diuji dengan data mock, bukan API
+                      SIMAT resmi.
+                    </p>
+                  ) : (
+                    <p className="mt-2 flex items-start gap-1.5 px-0.5 text-[10px] leading-relaxed text-ink-faint">
+                      <ShieldCheck className="mt-0.5 size-3 shrink-0 text-cyan-200" />
+                      Masuk dengan NIM dan password SIMAT UNIRA. Password hanya
+                      dipakai selama proses login.
+                    </p>
+                  )}
+                </div>
+              ) : null}
+
               <div id="login-panel" role="tabpanel" aria-labelledby={`role-tab-${role}`}>
-                <Input
-                  label={`${ROLE_ID_LABEL[role]} / Email`}
-                  type="email"
-                  autoComplete="username"
-                  placeholder="nama@unira.ac.id"
-                  icon={Mail}
-                  value={email}
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                    setFieldErrors((current) => ({ ...current, email: undefined }));
-                  }}
-                  error={fieldErrors.email}
-                  hint={ROLE_HELP[role]}
-                  required
-                />
+                {simatSelected ? (
+                  <Input
+                    label="NIM"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="username"
+                    placeholder="Masukkan NIM"
+                    icon={Hash}
+                    value={nim}
+                    onChange={(event) => {
+                      setNim(event.target.value);
+                      setFieldErrors((current) => ({ ...current, nim: undefined }));
+                    }}
+                    error={fieldErrors.nim}
+                    hint="Gunakan NIM dan password SIMAT UNIRA milikmu."
+                    required
+                  />
+                ) : (
+                  <Input
+                    label={`${ROLE_ID_LABEL[role]} / Email`}
+                    type="email"
+                    autoComplete="username"
+                    placeholder="nama@unira.ac.id"
+                    icon={Mail}
+                    value={email}
+                    onChange={(event) => {
+                      setEmail(event.target.value);
+                      setFieldErrors((current) => ({ ...current, email: undefined }));
+                    }}
+                    error={fieldErrors.email}
+                    hint={ROLE_HELP[role]}
+                    required
+                  />
+                )}
                 <div className="mt-4">
                   <Input
-                    label="Password"
+                    label={simatSelected ? "Password SIMAT" : "Password"}
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
-                    placeholder="Masukkan password"
+                    placeholder={
+                      simatSelected ? "Masukkan password SIMAT" : "Masukkan password"
+                    }
                     icon={LockKeyhole}
                     value={password}
                     onChange={(event) => {
@@ -490,9 +686,15 @@ export default function LoginPage() {
                 size="lg"
                 className="w-full"
                 loading={loading}
-                iconRight={<ArrowRight />}
+                iconRight={simatSelected ? <ShieldCheck /> : <ArrowRight />}
               >
-                {loading ? "Memverifikasi…" : `Masuk sebagai ${ROLE_META[role].label}`}
+                {loading
+                  ? simatSelected
+                    ? "Menghubungkan ke SIMAT…"
+                    : "Memverifikasi…"
+                  : simatSelected
+                    ? "Masuk dengan SIMAT UNIRA"
+                    : `Masuk sebagai ${ROLE_META[role].label}`}
               </Button>
             </form>
 

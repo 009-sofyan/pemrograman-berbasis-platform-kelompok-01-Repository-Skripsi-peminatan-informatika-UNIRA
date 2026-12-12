@@ -8,6 +8,10 @@ import { useAuth } from "../../contexts/AuthContext";
 import { Logo } from "./Logo";
 import { Avatar } from "../ui/Avatar";
 import { Badge } from "../ui/Badge";
+import {
+  SimatIdentityBadge,
+  simatBadgeMode,
+} from "../ui/SimatIdentityBadge";
 
 const ROLE_BOTTOM_ORDER: Record<string, string[]> = {
   mahasiswa: ["/dashboard", "/repository", "/pengajuan", "/peminatan", "/profil"],
@@ -22,8 +26,9 @@ export function Sidebar({
   mobileOpen: boolean;
   onClose: () => void;
 }) {
-  const { user, logout } = useAuth();
+  const { user, logout, simatConfig } = useAuth();
   const reduceMotion = useReducedMotion();
+  const simatMode = simatBadgeMode(user, simatConfig?.mode);
 
   const sections = useMemo(() => {
     if (!user) return [];
@@ -173,6 +178,16 @@ export function Sidebar({
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-bold text-white">{user.nama}</p>
               <p className="truncate text-[10px] text-white/55">{user.email}</p>
+              {simatMode ? (
+                <>
+                  <p className="truncate text-[10px] text-white/45">
+                    NIM {user.nim ?? "belum tersedia"}
+                  </p>
+                  <div className="mt-1">
+                    <SimatIdentityBadge mode={simatMode} size="xs" />
+                  </div>
+                </>
+              ) : null}
             </div>
             <button
               type="button"

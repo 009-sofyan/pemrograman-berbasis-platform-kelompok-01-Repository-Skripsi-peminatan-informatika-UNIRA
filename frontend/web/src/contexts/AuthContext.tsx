@@ -13,6 +13,9 @@ import type {
   LoginPayload,
   RegisterPayload,
   Role,
+  SimatConfigResponse,
+  SimatLoginPayload,
+  SimatMode,
   User,
 } from "../types";
 import {
@@ -49,12 +52,25 @@ export class RoleMismatchError extends Error {
   }
 }
 
+/**
+ * Akun SIMAT valid tetapi belum dapat dipakai karena masih menunggu verifikasi
+ * Tendik. Bukan kegagalan kredensial, sehingga halaman login menampilkannya
+ * sebagai status menunggu, bukan "password salah".
+ */
+export class SimatPendingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SimatPendingError";
+  }
+}
+
 interface AuthContextValue {
   user: User | null;
   token: string | null;
   initializing: boolean;
   isAuthenticated: boolean;
   login: (payload: LoginPayload) => Promise<User>;
+  loginSimat: (payload: SimatLoginPayload) => Promise<User>;
   register: (payload: RegisterPayload) => Promise<string>;
   logout: () => void;
   refreshProfile: () => Promise<void>;
@@ -62,6 +78,9 @@ interface AuthContextValue {
   uploadAvatar: (file: File) => Promise<string | null>;
   deleteAvatar: () => Promise<void>;
   hasRole: (...roles: Role[]) => boolean;
+  simatConfig: SimatConfigResponse | null;
+  simatConfigLoading: boolean;
+  refreshSimatConfig: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -77,6 +96,21 @@ function withResolvedAvatar(user: User): User {
   };
 }
 
+/**
+ * Profil dari `GET /auth/me` tidak memuat mode SIMAT. Pertahankan petunjuk
+ * mode dari sesi tersimpan agar label "Terverifikasi" vs "Mode Simulasi"
+ * tidak berubah setelah halaman dimuat ulang.
+ */
+function preserveSimatMode(
+  user: User,
+  fallbackMode: SimatMode | null | undefined,
+): User {
+  if (user.authProvider !== "simat" || user.simatMode) return user;
+
+  const fallback = fallbackMode ?? getStoredUser()?.simatMode;
+  return fallback ? { ...user, simatMode: fallback } : user;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -87,11 +121,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return storedUser ? withResolvedAvatar(applyLocalProfile(storedUser)) : null;
   });
   const [initializing, setInitializing] = useState(() => Boolean(getToken()));
+  const [simatConfig, setSimatConfig] = useState<SimatConfigResponse | null>(
+    null,
+  );
+  const [simatConfigLoading, setSimatConfigLoading] = useState(true);
 
   useEffect(() => {
     const storedUser = getStoredUser();
     if (storedUser) clearLegacyAvatar(storedUser.id);
   }, []);
+
+  const refreshSimatConfig = useCallback(async () => {
+    setSimatConfigLoading(true);
+    try {
+      const config = await authService.getSimatConfig();
+      setSimatConfig(config);
+    } catch {
+      // Konfigurasi yang gagal dimuat diperlakukan sebagai "belum tersedia".
+      // Jangan pernah menampilkan pilihan SIMAT tanpa konfirmasi backend.
+      setSimatConfig(null);
+    } finally {
+      setSimatConfigLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSimatConfig();
+  }, [refreshSimatConfig]);
 
   useEffect(() => {
     let active = true;
@@ -106,7 +162,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .me()
       .then((response) => {
         if (!active) return;
-        const nextUser = withResolvedAvatar(applyLocalProfile(response.user));
+        const nextUser = preserveSimatMode(
+          withResolvedAvatar(applyLocalProfile(response.user)),
+          null,
+        );
         setUser(nextUser);
         setStoredUser(nextUser);
         setTokenState(currentToken);
@@ -159,13 +218,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new RoleMismatchError(payload.role, response.user.role);
     }
 
-    const nextUser = withResolvedAvatar(applyLocalProfile(response.user));
+    const nextUser = withResolvedAvatar(
+      applyLocalProfile({ ...response.user, simatMode: undefined }),
+    );
     setToken(response.token);
     setTokenState(response.token);
     setStoredUser(nextUser);
     setUser(nextUser);
     return nextUser;
   }, []);
+
+  const loginSimat = useCallback(
+    async (payload: SimatLoginPayload) => {
+      const response = await authService.loginSimat(payload);
+
+      if (!("token" in response) || !response.token || !response.user) {
+        throw new SimatPendingError(
+          response.message ||
+            "Akun SIMAT kamu belum dapat digunakan. Hubungi Tendik.",
+        );
+      }
+
+      const nextUser = withResolvedAvatar(
+        applyLocalProfile({
+          ...response.user,
+          simatMode: response.user.simatMode ?? simatConfig?.mode,
+        }),
+      );
+      setToken(response.token);
+      setTokenState(response.token);
+      setStoredUser(nextUser);
+      setUser(nextUser);
+      return nextUser;
+    },
+    [simatConfig],
+  );
 
   const register = useCallback(async (payload: RegisterPayload) => {
     const response = await authService.register(payload);
@@ -182,16 +269,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     const response = await authService.me();
-    const nextUser = withResolvedAvatar(applyLocalProfile(response.user));
+    const nextUser = preserveSimatMode(
+      withResolvedAvatar(applyLocalProfile(response.user)),
+      simatConfig?.mode,
+    );
     setUser(nextUser);
     setStoredUser(nextUser);
-  }, []);
+  }, [simatConfig]);
 
   const updateProfile = useCallback(
     (patch: ProfilePatch) => {
       if (!user) return null;
-      const localProfile = saveLocalProfile(user.id, patch);
-      const nextUser = { ...user, ...localProfile };
+
+      // Nama pada sesi SIMAT adalah identitas terverifikasi. Jangan pernah
+      // menyimpannya sebagai overlay lokal yang bisa menimpa nama resmi.
+      const safePatch: ProfilePatch = user.identityLocked
+        ? { ...patch, nama: undefined }
+        : patch;
+      saveLocalProfile(user.id, safePatch);
+      // Gabungkan ulang lewat `applyLocalProfile` agar nama lama yang masih
+      // tersimpan tidak ikut menimpa identitas SIMAT saat telepon/bio diubah.
+      const nextUser = applyLocalProfile(user);
       setUser(nextUser);
       setStoredUser(nextUser);
       return nextUser;
@@ -235,6 +333,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       initializing,
       isAuthenticated: Boolean(user && token),
       login,
+      loginSimat,
       register,
       logout,
       refreshProfile,
@@ -242,12 +341,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       uploadAvatar,
       deleteAvatar,
       hasRole,
+      simatConfig,
+      simatConfigLoading,
+      refreshSimatConfig,
     }),
     [
       user,
       token,
       initializing,
       login,
+      loginSimat,
       register,
       logout,
       refreshProfile,
@@ -255,6 +358,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       uploadAvatar,
       deleteAvatar,
       hasRole,
+      simatConfig,
+      simatConfigLoading,
+      refreshSimatConfig,
     ],
   );
 

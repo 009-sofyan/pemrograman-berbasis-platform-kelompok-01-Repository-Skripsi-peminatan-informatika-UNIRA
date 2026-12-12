@@ -51,7 +51,7 @@ import {
   STATUS_ORDER,
   type Tone,
 } from "../constants";
-import type { Role, Skripsi, SkripsiStatus, User } from "../types";
+import type { Role, SimatMode, Skripsi, SkripsiStatus, User } from "../types";
 import { getApiErrorMessage } from "../lib/errors";
 import {
   formatDate,
@@ -81,6 +81,10 @@ import { PeminatanChart } from "../components/dashboard/PeminatanChart";
 import { SkripsiCover } from "../components/skripsi/SkripsiCover";
 import { SkripsiPdfButton } from "../components/skripsi/SkripsiPdfButton";
 import { TendikRegistrationQueue } from "../components/tendik/TendikRegistrationQueue";
+import {
+  SimatIdentityBadge,
+  simatBadgeMode,
+} from "../components/ui/SimatIdentityBadge";
 
 const VERIFICATION_PAGE_SIZE = 6;
 const TENDIK_REPO_PAGE_SIZE = 6;
@@ -232,7 +236,7 @@ function longDateLabel(now: Date): string {
 
 export default function DashboardPage() {
   useDocumentTitle("Dashboard");
-  const { user } = useAuth();
+  const { user, simatConfig } = useAuth();
   const now = useMinuteClock();
   const isKaprodi = user?.role === "kaprodi";
 
@@ -305,6 +309,7 @@ export default function DashboardPage() {
   if (!user) return null;
 
   const firstName = user.nama.split(" ")[0] ?? user.nama;
+  const simatMode = simatBadgeMode(user, simatConfig?.mode);
 
   return (
     <div className="space-y-6">
@@ -315,6 +320,7 @@ export default function DashboardPage() {
           latest={ownItems[0] ?? null}
           loading={recent.loading}
           firstName={firstName}
+          simatMode={simatMode}
         />
       ) : (
         <StaffHero
@@ -690,15 +696,18 @@ function StudentHero({
   latest,
   loading,
   firstName,
+  simatMode,
 }: {
   user: User;
   now: Date;
   latest: Skripsi | null;
   loading: boolean;
   firstName: string;
+  simatMode: SimatMode | null;
 }) {
   const roleMeta = ROLE_META[user.role];
   const navigate = useNavigate();
+  const isSimat = user.authProvider === "simat" && Boolean(user.simatVerified);
 
   return (
     <section className="relative overflow-hidden rounded-panel bg-hero-navy p-5 text-white shadow-elevated sm:p-7">
@@ -730,6 +739,7 @@ function StudentHero({
               <Sparkles className="size-3" />
               {roleMeta.label}
             </Badge>
+            {isSimat ? <SimatIdentityBadge mode={simatMode} size="xs" /> : null}
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/60">
               <CalendarDays className="size-3.5" />
               {longDateLabel(now)}
@@ -782,15 +792,25 @@ function StudentHero({
               <p className="mt-1 truncate text-[10px] text-white/50">
                 {user.email}
               </p>
+              {isSimat ? (
+                <p className="mt-1 truncate text-[10px] text-white/50">
+                  {user.nim ?? "NIM belum tersedia"} ·{" "}
+                  {user.programStudi ?? "Program studi belum tersedia"}
+                </p>
+              ) : null}
             </div>
           </div>
           <div className="hidden h-px w-full bg-white/10 sm:block" />
           <div className="hidden items-center justify-between gap-2 text-[10px] text-white/55 sm:flex">
             <span className="inline-flex items-center gap-1.5">
               <span className="size-1.5 rounded-full bg-sa-400" />
-              Sesi aktif
+              {isSimat ? "Sesi SIMAT" : "Sesi lokal"}
             </span>
-            <span>Fakultas Teknik UNIRA</span>
+            <span>
+              {isSimat && user.statusAkademik
+                ? `Status ${user.statusAkademik}`
+                : "Fakultas Teknik UNIRA"}
+            </span>
           </div>
         </div>
       </div>

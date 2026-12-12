@@ -6,6 +6,10 @@ export type Role = "mahasiswa" | "kaprodi" | "tendik";
 
 export type PeminatanValue = string | null;
 
+export type AuthProvider = "local" | "simat";
+export type SimatMode = "mock" | "http";
+export type AvatarSource = "local" | "simat";
+
 export interface User {
   id: number;
   nama: string;
@@ -15,6 +19,26 @@ export interface User {
   telepon?: string;
   bio?: string;
   avatarUrl?: string | null;
+  /** Email akun Repository (dipakai untuk login lokal). */
+  accountEmail?: string;
+  nim?: string | null;
+  programStudi?: string | null;
+  angkatan?: string | null;
+  statusAkademik?: string | null;
+  peminatan?: PeminatanValue;
+  avatarSource?: AvatarSource | null;
+  /** Foto SIMAT yang sudah melewati validasi backend. */
+  simatPhotoUrl?: string | null;
+  authProvider?: AuthProvider;
+  /** Identitas berasal dari autentikasi SIMAT yang sudah diverifikasi. */
+  simatVerified?: boolean;
+  /** Identitas akademik berasal dari SIMAT dan tidak boleh diubah lokal. */
+  identityLocked?: boolean;
+  /**
+   * Mode SIMAT yang dipakai saat sesi dibuat. Hanya petunjuk tampilan agar
+   * label "Terverifikasi" tidak dipakai pada mode simulasi.
+   */
+  simatMode?: SimatMode;
 }
 
 export interface LoginPayload {
@@ -22,6 +46,24 @@ export interface LoginPayload {
   password: string;
   role: Role;
 }
+
+export interface SimatLoginPayload {
+  nim: string;
+  password: string;
+}
+
+export interface SimatConfigResponse {
+  enabled: boolean;
+  mode: SimatMode;
+  prodiConfigured: boolean;
+}
+
+export interface SimatPendingResponse {
+  message: string;
+  pending: true;
+}
+
+export type SimatLoginResponse = AuthResponse | SimatPendingResponse;
 
 export interface RegisterPayload {
   nama: string;

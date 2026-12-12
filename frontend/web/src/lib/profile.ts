@@ -80,8 +80,21 @@ export function clearLegacyAvatar(userId: number): void {
   }
 }
 
+/**
+ * Identitas SIMAT yang sudah terverifikasi tidak boleh ditimpa overlay lokal
+ * (mis. nama lama yang pernah diedit di perangkat ini). Data lokal lain seperti
+ * telepon dan bio tetap boleh ditampilkan.
+ */
 export function applyLocalProfile(user: User): User {
   const profile = getLocalProfile(user.id);
   if (!profile) return user;
+
+  if (user.simatVerified || user.identityLocked) {
+    const { nama: _ignored, ...localExtras } = profile;
+    return Object.keys(localExtras).length > 0
+      ? { ...user, ...localExtras }
+      : user;
+  }
+
   return { ...user, ...profile };
 }

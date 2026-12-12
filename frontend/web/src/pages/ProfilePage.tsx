@@ -63,6 +63,10 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Skeleton } from "../components/ui/Skeleton";
 import { Modal } from "../components/ui/Modal";
 import { Input, Textarea } from "../components/ui/Input";
+import {
+  SimatIdentityBadge,
+  simatBadgeMode,
+} from "../components/ui/SimatIdentityBadge";
 
 const ROLE_ACTIONS: Record<
   Role,
@@ -126,6 +130,7 @@ export default function ProfilePage() {
     updateProfile,
     uploadAvatar,
     deleteAvatar,
+    simatConfig,
   } = useAuth();
   const toast = useToast();
   const reduceMotion = useReducedMotion();
@@ -164,15 +169,20 @@ export default function ProfilePage() {
   const roleMeta = ROLE_META[user.role];
   const capabilities = ROLE_CAPABILITIES[user.role];
   const action = ROLE_ACTIONS[user.role];
-  const currentPeminatan = saya.data?.data.peminatan ?? savedChoice;
+  const isSimat = user.authProvider === "simat" && Boolean(user.simatVerified);
+  const simatMode = simatBadgeMode(user, simatConfig?.mode);
+  const repositoryAcademic =
+    user.role === "mahasiswa" ? saya.data?.data ?? null : null;
+  const currentPeminatan =
+    repositoryAcademic?.peminatan ?? user.peminatan ?? savedChoice;
   const hasPeminatan = Boolean(currentPeminatan);
-  const academic = user.role === "mahasiswa" ? saya.data?.data ?? null : null;
   const academicIdLabel = ROLE_ID_LABEL[user.role];
-  const academicId = academic?.nim ?? null;
+  const academicId = repositoryAcademic?.nim ?? user.nim ?? null;
   const programStudi =
-    academic?.programStudi ??
+    user.programStudi ??
+    repositoryAcademic?.programStudi ??
     (user.role === "mahasiswa" ? PROGRAM_STUDI_DEFAULT : "Fakultas Teknik");
-  const angkatan = academicId ? getAngkatan(academicId) : "—";
+  const angkatan = user.angkatan ?? (academicId ? getAngkatan(academicId) : "—");
   const accountStatus = sessionExpired ? "Sesi berakhir" : "Aktif";
 
   const copyValue = async (value: string, label: string) => {
@@ -293,20 +303,24 @@ export default function ProfilePage() {
   };
 
   const saveProfile = () => {
-    if (!editNama.trim()) {
+    // Nama pada sesi SIMAT adalah identitas terverifikasi dan tidak boleh
+    // diubah lewat overlay lokal.
+    if (!user.identityLocked && !editNama.trim()) {
       setEditError("Nama lengkap wajib diisi.");
       return;
     }
 
     updateProfile({
-      nama: editNama.trim(),
+      nama: user.identityLocked ? undefined : editNama.trim(),
       telepon: editTelepon.trim(),
       bio: editBio.trim(),
     });
     setEditOpen(false);
     toast.success(
       "Profil diperbarui",
-      "Perubahan nama, telepon, dan bio tampil di perangkat ini.",
+      user.identityLocked
+        ? "Telepon dan bio diperbarui. Nama mengikuti identitas SIMAT."
+        : "Perubahan nama, telepon, dan bio tampil di perangkat ini.",
     );
   };
 
@@ -445,6 +459,13 @@ export default function ProfilePage() {
                       <ShieldCheck className="size-3" />
                       {roleMeta.label}
                     </Badge>
+                    {isSimat ? (
+                      <SimatIdentityBadge
+                        mode={simatMode}
+                        size="sm"
+                        className="border border-white/10 ring-0"
+                      />
+                    ) : null}
                   </div>
                   <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-white/65">
                     <span className="inline-flex items-center gap-1">
@@ -524,7 +545,7 @@ export default function ProfilePage() {
               />
               <InfoRow
                 icon={<Mail className="size-3.5" />}
-                label="Email"
+                label={isSimat ? "Email SIMAT" : "Email"}
                 value={user.email}
                 action={
                   <CopyButton
@@ -532,6 +553,32 @@ export default function ProfilePage() {
                     value={user.email}
                     onCopy={copyValue}
                   />
+                }
+              />
+              {isSimat &&
+              user.accountEmail &&
+              user.accountEmail.toLowerCase() !== user.email.toLowerCase() ? (
+                <InfoRow
+                  icon={<Mail className="size-3.5" />}
+                  label="Email akun Repository"
+                  value={user.accountEmail}
+                  action={
+                    <CopyButton
+                      label="Email akun"
+                      value={user.accountEmail}
+                      onCopy={copyValue}
+                    />
+                  }
+                />
+              ) : null}
+              <InfoRow
+                icon={<ShieldCheck className="size-3.5" />}
+                label="Metode login"
+                value={isSimat ? "SIMAT UNIRA" : "Akun lokal Repository"}
+                action={
+                  isSimat ? (
+                    <SimatIdentityBadge mode={simatMode} size="xs" />
+                  ) : undefined
                 }
               />
               <InfoRow
@@ -566,13 +613,13 @@ export default function ProfilePage() {
               }
             />
 
-            {saya.loading && user.role === "mahasiswa" ? (
+            {saya.loading && user.role === "mahasiswa" && !isSimat ? (
               <div className="mt-4 space-y-2.5" aria-label="Memuat data akademik">
                 {Array.from({ length: 4 }).map((_, index) => (
                   <Skeleton key={index} className="h-11 w-full rounded-input" />
                 ))}
               </div>
-            ) : saya.error && user.role === "mahasiswa" ? (
+            ) : saya.error && user.role === "mahasiswa" && !isSimat ? (
               <Callout
                 variant="danger"
                 className="mt-4"
@@ -616,6 +663,15 @@ export default function ProfilePage() {
                   label="Angkatan"
                   value={angkatan}
                 />
+                {user.role === "mahasiswa" ? (
+                  <InfoRow
+                    icon={<BadgeCheck className="size-3.5" />}
+                    label="Status akademik"
+                    value={
+                      user.statusAkademik?.trim() || "Belum tersedia dari SIMAT"
+                    }
+                  />
+                ) : null}
                 <InfoRow
                   icon={<Sparkles className="size-3.5" />}
                   label="Peminatan"
@@ -630,11 +686,23 @@ export default function ProfilePage() {
               </dl>
             )}
 
-            {user.role === "mahasiswa" && !academic && !saya.loading && !saya.error ? (
+            {user.role === "mahasiswa" &&
+            !academicId &&
+            !saya.loading &&
+            !saya.error ? (
               <Callout variant="warning" icon={Info} className="mt-3">
                 Data NIM dan program studi belum dilengkapi Tendik. Hubungi
                 Tendik agar data akademikmu muncul di sini.
               </Callout>
+            ) : null}
+
+            {isSimat ? (
+              <p className="mt-3 flex items-start gap-1.5 text-[10px] leading-relaxed text-ink-faint">
+                <ShieldCheck className="mt-0.5 size-3 shrink-0 text-cyan-200" />
+                Nama, NIM, program studi, dan status akademik berasal dari
+                identitas SIMAT yang terverifikasi. Peminatan riset tetap
+                bersumber dari database Repository.
+              </p>
             ) : null}
           </Card>
         </motion.div>
@@ -674,8 +742,12 @@ export default function ProfilePage() {
               <SecurityTile
                 icon={<ShieldCheck className="size-4" />}
                 label="Metode autentikasi"
-                value="Bearer token (JWT)"
-                caption="Token dikirim pada header Authorization setiap permintaan API."
+                value={isSimat ? "SIMAT UNIRA" : "Akun lokal"}
+                caption={
+                  isSimat
+                    ? "Identitas SIMAT ditukar dengan JWT Repository. Password dan token SIMAT tidak disimpan."
+                    : "Bearer token (JWT) dikirim pada header Authorization setiap permintaan API."
+                }
               />
               <SecurityTile
                 icon={<KeyRound className="size-4" />}
@@ -989,7 +1061,11 @@ export default function ProfilePage() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title="Edit profil"
-        description="Nama, telepon, dan bio disimpan di perangkat ini. Foto profil disimpan di server."
+        description={
+          user.identityLocked
+            ? "Telepon dan bio disimpan di perangkat ini. Nama mengikuti identitas SIMAT yang terverifikasi."
+            : "Nama, telepon, dan bio disimpan di perangkat ini. Foto profil disimpan di server."
+        }
         icon={<Pencil className="size-5" />}
         size="md"
         footer={
@@ -1006,6 +1082,14 @@ export default function ProfilePage() {
         <div className="space-y-4">
           {editError ? (
             <Callout variant="danger">{editError}</Callout>
+          ) : null}
+
+          {user.identityLocked ? (
+            <Callout variant="info" icon={ShieldCheck}>
+              Nama mengikuti identitas SIMAT yang terverifikasi dan tidak dapat
+              diubah dari perangkat ini. Telepon serta bio tetap dapat
+              disesuaikan.
+            </Callout>
           ) : null}
 
           <div className="flex flex-col gap-3 rounded-card border border-navy-100 bg-navy-50/40 p-3.5 sm:flex-row sm:items-center">
@@ -1056,8 +1140,14 @@ export default function ProfilePage() {
               setEditNama(event.target.value);
               setEditError(null);
             }}
+            disabled={Boolean(user.identityLocked)}
+            hint={
+              user.identityLocked
+                ? "Nama terverifikasi SIMAT dan tidak dapat diubah di sini."
+                : undefined
+            }
             maxLength={80}
-            required
+            required={!user.identityLocked}
           />
           <Input
             label="Telepon"
