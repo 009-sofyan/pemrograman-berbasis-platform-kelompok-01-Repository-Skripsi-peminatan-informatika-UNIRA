@@ -299,6 +299,7 @@ class _ProfilePageState extends State<ProfilePage> {
   /// perangkat pengguna.
   Future<void> _editProfilLokal() async {
     final auth = widget.auth;
+    final identityLocked = auth.identityLocked;
     final nama = TextEditingController(text: auth.nama);
     final telepon = TextEditingController(text: auth.telepon);
     final bio = TextEditingController(text: auth.bio);
@@ -314,9 +315,14 @@ class _ProfilePageState extends State<ProfilePage> {
             children: [
               TextField(
                 controller: nama,
-                decoration: const InputDecoration(
+                enabled: !identityLocked,
+                decoration: InputDecoration(
                   labelText: 'Nama lengkap',
-                  prefixIcon: Icon(Icons.person_outline),
+                  prefixIcon: const Icon(Icons.person_outline),
+                  helperText: identityLocked
+                      ? 'Nama mengikuti identitas SIMAT dan tidak dapat diubah.'
+                      : null,
+                  helperMaxLines: 2,
                 ),
               ),
               const SizedBox(height: 12),
@@ -339,9 +345,16 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Nama, telepon, dan bio disimpan di perangkat ini saja.',
-                style: TextStyle(color: warnaMuted, fontSize: 11, height: 1.4),
+              Text(
+                identityLocked
+                    ? 'Telepon dan bio disimpan di perangkat ini. Nama, NIM, '
+                          'dan program studi mengikuti identitas SIMAT.'
+                    : 'Nama, telepon, dan bio disimpan di perangkat ini saja.',
+                style: const TextStyle(
+                  color: warnaMuted,
+                  fontSize: 11,
+                  height: 1.4,
+                ),
               ),
             ],
           ),
@@ -353,7 +366,7 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
           FilledButton(
             onPressed: () {
-              if (nama.text.trim().length < 2) return;
+              if (!identityLocked && nama.text.trim().length < 2) return;
               Navigator.pop(context, true);
             },
             style: FilledButton.styleFrom(backgroundColor: warnaPrimary),
@@ -370,7 +383,11 @@ class _ProfilePageState extends State<ProfilePage> {
         bio: bio.text,
       );
       if (!mounted) return;
-      _snack('Profil lokal berhasil diperbarui.');
+      _snack(
+        identityLocked
+            ? 'Telepon dan bio diperbarui. Nama mengikuti identitas SIMAT.'
+            : 'Profil lokal berhasil diperbarui.',
+      );
     }
 
     nama.dispose();
@@ -547,10 +564,42 @@ class _ProfilePageState extends State<ProfilePage> {
             textAlign: TextAlign.center,
             style: const TextStyle(color: warnaMuted, fontSize: 13),
           ),
+          if (auth.role == 'mahasiswa' &&
+              (auth.nim.isNotEmpty || auth.programStudi.isNotEmpty)) ...[
+            const SizedBox(height: 6),
+            Text(
+              [
+                if (auth.nim.isNotEmpty) 'NIM ${auth.nim}',
+                if (auth.programStudi.isNotEmpty) auth.programStudi,
+              ].join(' • '),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFFE6E7F5),
+                fontSize: 12,
+                height: 1.5,
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
-          StatusBadge(
-            label: labelRole(auth.role).toUpperCase(),
-            color: warnaAccent,
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              StatusBadge(
+                label: labelRole(auth.role).toUpperCase(),
+                color: warnaAccent,
+              ),
+              if (auth.isSimat)
+                StatusBadge(
+                  label: auth.simatMode == 'mock'
+                      ? 'MODE SIMULASI SIMAT'
+                      : 'TERVERIFIKASI SIMAT UNIRA',
+                  color: auth.simatMode == 'mock'
+                      ? const Color(0xFFFBBF24)
+                      : warnaSa,
+                ),
+            ],
           ),
           if (auth.bio.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -619,32 +668,53 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _kartuAkun() {
-    final dibuat = DateTime.tryParse(
-      widget.auth.user?['createdAt']?.toString() ?? '',
-    );
+    final auth = widget.auth;
+    final dibuat = DateTime.tryParse(auth.user?['createdAt']?.toString() ?? '');
+    final isSimat = auth.isSimat;
+    final accountEmail = auth.accountEmail;
+    final emailBerbeda =
+        accountEmail.isNotEmpty &&
+        accountEmail.toLowerCase() != auth.email.toLowerCase();
 
     return AppCard(
       child: Column(
         children: [
           InfoRow(
-            icon: Icons.email_outlined,
-            label: 'Email',
-            value: widget.auth.email,
+            icon: Icons.person_outline,
+            label: 'Nama lengkap',
+            value: auth.nama.isEmpty ? '—' : auth.nama,
           ),
+          InfoRow(
+            icon: Icons.email_outlined,
+            label: isSimat ? 'Email SIMAT' : 'Email',
+            value: auth.email,
+          ),
+          if (isSimat && emailBerbeda)
+            InfoRow(
+              icon: Icons.alternate_email,
+              label: 'Email akun Repository',
+              value: accountEmail,
+            ),
           InfoRow(
             icon: Icons.badge_outlined,
             label: 'Peran',
-            value: labelRole(widget.auth.role),
+            value: labelRole(auth.role),
+          ),
+          InfoRow(
+            icon: Icons.shield_outlined,
+            label: 'Metode login',
+            value: isSimat ? 'SIMAT UNIRA' : 'Akun lokal Repository',
+            valueColor: isSimat ? warnaSa : null,
           ),
           InfoRow(
             icon: Icons.phone_outlined,
             label: 'Telepon',
-            value: widget.auth.telepon.isEmpty ? '—' : widget.auth.telepon,
+            value: auth.telepon.isEmpty ? '—' : auth.telepon,
           ),
           InfoRow(
             icon: Icons.notes_outlined,
             label: 'Bio',
-            value: widget.auth.bio.isEmpty ? '—' : widget.auth.bio,
+            value: auth.bio.isEmpty ? '—' : auth.bio,
           ),
           InfoRow(
             icon: Icons.calendar_today_outlined,
@@ -675,17 +745,16 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
               ),
               if (widget.auth.isLoggedIn)
-                const StatusBadge(
-                  label: 'TERHUBUNG',
-                  color: Color(0xFF4ADE80),
-                ),
+                const StatusBadge(label: 'TERHUBUNG', color: Color(0xFF4ADE80)),
             ],
           ),
           const SizedBox(height: 12),
           InfoRow(
             icon: Icons.vpn_key_outlined,
             label: 'Metode autentikasi',
-            value: 'Bearer token (JWT)',
+            value: widget.auth.isSimat
+                ? 'SIMAT UNIRA → JWT Repository'
+                : 'Bearer token (JWT)',
           ),
           const InfoRow(
             icon: Icons.lock_reset_outlined,
@@ -693,6 +762,14 @@ class _ProfilePageState extends State<ProfilePage> {
             value: 'Belum tersedia lewat aplikasi',
             valueColor: Color(0xFFFBBF24),
           ),
+          if (widget.auth.isSimat) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'Password dan token SIMAT tidak disimpan di perangkat. '
+              'Aplikasi hanya menyimpan JWT Repository di penyimpanan aman.',
+              style: TextStyle(color: warnaMuted, fontSize: 11, height: 1.5),
+            ),
+          ],
           const SizedBox(height: 4),
           const Text(
             'Sistem mengeluarkan kamu otomatis saat token kedaluwarsa. '
@@ -741,13 +818,17 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _kartuAkademik() {
-    if (memuatAkademik) {
+    final auth = widget.auth;
+    final isSimat = auth.isSimat;
+    final data = akademik;
+
+    if (!isSimat && memuatAkademik) {
       return const AppCard(
         child: LoadingState(label: 'Memuat data akademik...'),
       );
     }
 
-    if (errorAkademik != null) {
+    if (!isSimat && errorAkademik != null) {
       final pesan = errorAkademik!;
       if (pesan.toLowerCase().contains('data akademik') ||
           pesan.toLowerCase().contains('hubungi tendik')) {
@@ -775,8 +856,20 @@ class _ProfilePageState extends State<ProfilePage> {
       );
     }
 
-    final data = akademik;
-    if (data == null) {
+    final nim = auth.nim.isNotEmpty ? auth.nim : (data?.nim ?? '');
+    final programStudi = auth.programStudi.isNotEmpty
+        ? auth.programStudi
+        : (data?.programStudi ?? '');
+    final angkatan = auth.angkatan.isNotEmpty
+        ? auth.angkatan
+        : (nim.isNotEmpty ? _angkatanDariNim(nim) : '—');
+    final statusAkademik = auth.statusAkademik;
+    final sudahMemilih = data?.sudahMemilih ?? false;
+    final labelPeminatan =
+        data?.label ??
+        (isSimat && memuatAkademik ? 'Memuat...' : 'Belum tersedia');
+
+    if (nim.isEmpty && programStudi.isEmpty && data == null) {
       return const AppCard(
         child: Text(
           'Data akademik belum tersedia. Hubungi Tendik untuk melengkapi '
@@ -789,41 +882,83 @@ class _ProfilePageState extends State<ProfilePage> {
     return AppCard(
       child: Column(
         children: [
-          InfoRow(icon: Icons.badge_outlined, label: 'NIM', value: data.nim),
+          InfoRow(
+            icon: Icons.badge_outlined,
+            label: 'NIM',
+            value: nim.isEmpty ? 'Belum tersedia' : nim,
+          ),
           InfoRow(
             icon: Icons.school_outlined,
             label: 'Program Studi',
-            value: data.programStudi,
+            value: programStudi.isEmpty ? 'Belum tersedia' : programStudi,
           ),
           InfoRow(
             icon: Icons.calendar_month_outlined,
             label: 'Angkatan',
-            value: _angkatanDariNim(data.nim),
+            value: angkatan,
           ),
+          if (auth.role == 'mahasiswa' &&
+              (isSimat || statusAkademik.isNotEmpty))
+            InfoRow(
+              icon: Icons.verified_outlined,
+              label: 'Status akademik',
+              value: statusAkademik.isEmpty ? 'Belum tersedia' : statusAkademik,
+            ),
           InfoRow(
             icon: Icons.category_outlined,
             label: 'Peminatan',
-            value: data.label,
-            valueColor: data.sudahMemilih
+            value: labelPeminatan,
+            valueColor: data == null
+                ? warnaMuted
+                : sudahMemilih
                 ? warnaAccent
                 : const Color(0xFFFBBF24),
           ),
-          const SizedBox(height: 4),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: _bukaPeminatan,
-              icon: Icon(
-                data.sudahMemilih ? Icons.visibility_outlined : Icons.touch_app,
-                size: 18,
-              ),
-              label: Text(
-                data.sudahMemilih
-                    ? 'Lihat / ubah peminatan'
-                    : 'Pilih peminatan sekarang',
+          if (data != null) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _bukaPeminatan,
+                icon: Icon(
+                  sudahMemilih ? Icons.visibility_outlined : Icons.touch_app,
+                  size: 18,
+                ),
+                label: Text(
+                  sudahMemilih
+                      ? 'Lihat / ubah peminatan'
+                      : 'Pilih peminatan sekarang',
+                ),
               ),
             ),
-          ),
+          ],
+          if (isSimat) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'Nama, NIM, program studi, dan status akademik berasal dari '
+              'identitas SIMAT yang terverifikasi. Peminatan riset tetap '
+              'bersumber dari database Repository.',
+              style: TextStyle(color: warnaMuted, fontSize: 11, height: 1.5),
+            ),
+            if (errorAkademik != null) ...[
+              const SizedBox(height: 8),
+              InfoBanner(
+                text: 'Peminatan belum dapat dimuat: $errorAkademik',
+                icon: Icons.info_outline,
+                color: const Color(0xFFFBBF24),
+              ),
+            ],
+          ],
+          if (!isSimat && nim.isEmpty && programStudi.isEmpty) ...[
+            const SizedBox(height: 8),
+            const InfoBanner(
+              text:
+                  'Data NIM dan program studi belum dilengkapi Tendik. '
+                  'Hubungi Tendik agar data akademikmu muncul di sini.',
+              icon: Icons.person_off_outlined,
+              color: Color(0xFFFBBF24),
+            ),
+          ],
         ],
       ),
     );

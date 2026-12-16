@@ -10,6 +10,7 @@ import '../models/mahasiswa.dart';
 import '../models/parse.dart';
 import '../models/peminatan.dart';
 import '../models/registration.dart';
+import '../models/simat_login.dart';
 import '../models/skripsi.dart';
 
 /// Error yang membawa pesan siap tampil ke pengguna.
@@ -83,6 +84,66 @@ class ApiService {
       throw ApiException('Peran akun dari server tidak sesuai dengan pilihan.');
     }
     return body;
+  }
+
+  /// Memeriksa kesiapan login SIMAT UNIRA.
+  ///
+  /// Backend tidak membocorkan alamat atau kode program studi SIMAT. Nilai
+  /// yang dipakai aplikasi hanya `enabled`, `mode`, dan `prodiConfigured`.
+  static Future<Map<String, dynamic>> getSimatConfig({
+    http.Client? client,
+  }) async {
+    return _request('/auth/simat/config', client: client);
+  }
+
+  /// Login mahasiswa memakai NIM dan password SIMAT UNIRA.
+  ///
+  /// Aplikasi hanya mengirim kredensial ke backend Repository; API SIMAT tidak
+  /// pernah dipanggil langsung dari perangkat. Password dan token SIMAT tidak
+  /// pernah disimpan. Respons sukses berisi JWT Repository.
+  static Future<SimatLoginResult> loginSimat({
+    required String nim,
+    required String password,
+    http.Client? client,
+  }) async {
+    final body = await _request(
+      '/auth/simat/login',
+      method: 'POST',
+      client: client,
+      jsonBody: {'nim': nim.trim(), 'password': password},
+      // 202/424/403 bukan kegagalan transport. Body-nya dibaca agar aplikasi
+      // dapat membedakan pending, profil belum terverifikasi, dan peninjauan.
+      rawStatuses: const {200, 202, 401, 403, 424},
+    );
+
+    final token = body['token'];
+    final user = body['user'];
+
+    if (token is String &&
+        token.trim().isNotEmpty &&
+        user is Map<String, dynamic>) {
+      return SimatLoginResult.active(token: token, user: user);
+    }
+
+    final message = body['message']?.toString().trim() ?? '';
+
+    if (body['pending'] == true) {
+      return SimatLoginResult.pending(message);
+    }
+
+    if (body['verified'] == false) {
+      return SimatLoginResult.unverified(message);
+    }
+
+    // 401/403 dari backend: kredensial salah atau akun perlu peninjauan.
+    final lower = message.toLowerCase();
+    if (lower.contains('password') && lower.contains('salah')) {
+      throw ApiException(
+        message.isEmpty ? 'NIM atau password SIMAT salah.' : message,
+      );
+    }
+
+    return SimatLoginResult.review(message);
   }
 
   /// Mendaftarkan akun mahasiswa baru.
@@ -821,6 +882,7 @@ class ApiService {
     Map<String, String>? query,
     Map<String, dynamic>? jsonBody,
     http.Client? client,
+    Set<int>? rawStatuses,
   }) async {
     final uri = _buatUri(path, query: query);
     final httpClient = client ?? http.Client();
@@ -872,6 +934,12 @@ class ApiService {
 
       final response = await request.timeout(_timeout);
       if (kDebugMode) debugPrint('[API] $label -> HTTP ${response.statusCode}');
+
+      // Beberapa alur (mis. login SIMAT) perlu membaca body pada status
+      // non-2xx tanpa diperlakukan sebagai kegagalan transport.
+      if (rawStatuses != null && rawStatuses.contains(response.statusCode)) {
+        return _decodeBody(response);
+      }
 
       return _handleResponse(response);
     } on ApiException {
@@ -965,6 +1033,16 @@ class ApiService {
       }
     }
     debugPrint('[API] $label -> ${error.runtimeType}: $detail');
+  }
+
+  static Map<String, dynamic> _decodeBody(http.Response response) {
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {
+      // Bukan JSON (mis. halaman HTML dari proxy): gunakan objek kosong.
+    }
+    return <String, dynamic>{};
   }
 
   static Map<String, dynamic> _handleResponse(http.Response response) {

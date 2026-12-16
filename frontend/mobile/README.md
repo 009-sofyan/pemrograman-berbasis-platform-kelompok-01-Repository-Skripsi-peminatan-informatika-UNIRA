@@ -15,9 +15,11 @@ dengan versi web (`../../backend`).
   status, abstrak, serta tombol **Buka PDF** dan **Unduh PDF** yang terpisah.
   PDF dibuka di penampil dalam aplikasi (pdfrx) dan dapat disimpan ke folder
   Downloads perangkat (file_saver).
-- **Akun** — login untuk role mahasiswa, kaprodi, dan tendik. Sesi (token +
-  profil) disimpan di perangkat, jadi pengguna tetap masuk setelah aplikasi
-  ditutup. Token dikirim sebagai header `Authorization: Bearer ...`.
+- **Akun** — login untuk role mahasiswa, kaprodi, dan tendik. Mahasiswa dapat
+  memilih **Akun Lokal** (email Repository) atau **SIMAT UNIRA** (NIM +
+  password). Sesi (token + profil) disimpan di perangkat, jadi pengguna tetap
+  masuk setelah aplikasi ditutup. Token dikirim sebagai header
+  `Authorization: Bearer ...`.
 - **Registrasi mahasiswa** — tautan **Daftar Sekarang** di halaman login membuka
   formulir nama, email, password, dan konfirmasi password. Akun baru selalu
   dibuat sebagai mahasiswa berstatus menunggu verifikasi Tendik; NIM dan
@@ -104,6 +106,26 @@ Untuk Android Emulator tanpa reverse, gunakan alias komputer `10.0.2.2`:
 flutter run -d <id-emulator> --dart-define=API_BASE_URL=http://10.0.2.2:3000
 ```
 
+### Login SIMAT UNIRA (mobile)
+
+Login SIMAT hanya tersedia untuk role **Mahasiswa**. Kaprodi dan Tendik tetap
+memakai akun lokal Repository.
+
+- Aplikasi memanggil `POST /api/auth/simat/login` pada backend Repository.
+  Flutter tidak pernah mengakses API SIMAT secara langsung.
+- Status yang ditampilkan: **menunggu verifikasi Tendik** (202), **profil belum
+  terverifikasi** (424), atau **perlu peninjauan Tendik** (403).
+- Password dan token SIMAT tidak disimpan. Hanya JWT Repository yang disimpan
+  di `flutter_secure_storage`; profil non-rahasia disimpan di
+  `SharedPreferences`.
+- Halaman profil menampilkan NIM, program studi, angkatan, status akademik,
+  metode login, dan badge **Terverifikasi SIMAT UNIRA**. Nama, NIM, dan program
+  studi dari SIMAT tidak dapat diubah dari aplikasi. Peminatan, skripsi, dan
+  pemetaan tetap bersumber dari database Repository.
+- Untuk pengujian, jalankan backend dengan database uji
+  (`.\run-web-test-backend.ps1`) dan pastikan `SIMAT_ENABLED=true` serta
+  `SIMAT_MODE=http` pada `backend/.env.web-test`.
+
 ### HP fisik melalui USB (Windows)
 
 Aktifkan **USB debugging** di Opsi pengembang HP, buka kunci layar, lalu
@@ -175,12 +197,13 @@ Keduanya memerlukan macOS + Xcode.
 
 ## Akun demo
 
-Tersedia setelah seed backend dijalankan:
+Tersedia setelah seed backend dijalankan pada database pengujian. Password
+ditetapkan lewat konfigurasi lokal seed dan tidak dipublikasikan di dokumentasi.
 
 | Peran | Email | Password |
 | --- | --- | --- |
-| Tendik | `tendik@unira.com` | `tendik123` |
-| Kaprodi | `kaprodi@unira.com` | `kaprodi123` |
+| Tendik | `tendik@unira.com` | ditetapkan oleh seed lokal |
+| Kaprodi | `kaprodi@unira.com` | ditetapkan oleh seed lokal |
 | Mahasiswa | lihat data `users` di database | sesuai data seed |
 
 Password mahasiswa hasil seed dapat berbeda antar-database karena di-hash dengan

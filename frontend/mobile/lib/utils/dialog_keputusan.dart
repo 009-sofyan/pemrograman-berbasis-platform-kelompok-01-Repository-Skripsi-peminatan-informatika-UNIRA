@@ -261,7 +261,7 @@ class _DialogSetujuiRegistrasiState extends State<_DialogSetujuiRegistrasi> {
                 maxLength: 20,
                 decoration: InputDecoration(
                   labelText: 'NIM',
-                  hintText: 'Contoh: 2024520053',
+                  hintText: 'Contoh: 2024000001',
                   errorText: nimError,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),

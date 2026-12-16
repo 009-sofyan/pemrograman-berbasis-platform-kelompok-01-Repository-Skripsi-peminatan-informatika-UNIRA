@@ -67,13 +67,13 @@ void main() {
         'rejectReason': 'Abstrak terlalu singkat.',
         'reviewerName': 'Kaprodi',
         'submittedAt': '2026-11-20T08:00:00.000Z',
-        'nim': '2024520053',
+        'nim': '2024000001',
       });
 
       expect(skripsi.status, 'ditolak');
       expect(skripsi.rejectReason, 'Abstrak terlalu singkat.');
       expect(skripsi.reviewerName, 'Kaprodi');
-      expect(skripsi.nim, '2024520053');
+      expect(skripsi.nim, '2024000001');
       expect(skripsi.submittedAt, isNotNull);
     });
   });
@@ -643,6 +643,29 @@ void main() {
     expect(find.text('Distribusi per angkatan'), findsOneWidget);
     expect(find.text('2023'), findsWidgets);
     expect(find.text('2024'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pilihan metode login SIMAT hanya tampil untuk mahasiswa', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const RepositoryApp());
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Akun'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Akun Lokal'), findsOneWidget);
+    expect(find.text('SIMAT UNIRA'), findsOneWidget);
+
+    // Tendik dan Kaprodi tetap memakai akun lokal.
+    await tester.tap(find.text('Kaprodi'));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Akun Lokal'), findsNothing);
+    expect(find.text('SIMAT UNIRA'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 16));
     expect(tester.takeException(), isNull);
   });
 }
