@@ -8,3 +8,11 @@ dist-ssr
 *.tsbuildinfo
 .vite
 .DS_Store
+
+# Browser/profile cache & local artifacts
+.tmp-screens/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.log
