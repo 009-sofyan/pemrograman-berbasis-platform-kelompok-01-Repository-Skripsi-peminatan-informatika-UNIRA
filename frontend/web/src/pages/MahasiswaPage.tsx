@@ -19,6 +19,7 @@ import {
   Sprout,
   Trash2,
   UserPlus,
+  UserRound,
   UserRoundX,
   Users,
 } from "lucide-react";
@@ -30,7 +31,7 @@ import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { mahasiswaService } from "../services/mahasiswaService";
 import { skripsiService } from "../services/skripsiService";
 import { BI, SA } from "../constants";
-import type { Mahasiswa, Skripsi, SkripsiStatus } from "../types";
+import type { Mahasiswa, SimatMode, Skripsi, SkripsiStatus } from "../types";
 import { getApiErrorMessage } from "../lib/errors";
 import { formatDate, formatNumber, getAngkatan } from "../lib/format";
 import { cn } from "../lib/cn";
@@ -46,6 +47,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { Pagination } from "../components/ui/Pagination";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { PeminatanBadge } from "../components/ui/PeminatanBadge";
+import { SimatIdentityBadge } from "../components/ui/SimatIdentityBadge";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Modal } from "../components/ui/Modal";
 import { SelectMenu } from "../components/ui/SelectMenu";
@@ -62,7 +64,7 @@ type DocumentStatusFilter = "" | SkripsiStatus;
 
 export default function MahasiswaPage() {
   useDocumentTitle("Data Mahasiswa");
-  const { user } = useAuth();
+  const { user, simatConfig } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
@@ -133,12 +135,19 @@ export default function MahasiswaPage() {
   const filteredStudents = useMemo(() => {
     const keyword = debouncedSearch.trim().toLowerCase();
     return mahasiswa.filter((item) => {
-      const matchSearch =
-        !keyword ||
-        item.nama.toLowerCase().includes(keyword) ||
-        item.email.toLowerCase().includes(keyword) ||
-        item.nim.toLowerCase().includes(keyword) ||
-        item.programStudi.toLowerCase().includes(keyword);
+      const searchable = [
+        item.nama,
+        item.email,
+        item.nim,
+        item.programStudi,
+        item.localNama,
+        item.localEmail,
+        item.localNim,
+        item.localProgramStudi,
+      ]
+        .join(" ")
+        .toLowerCase();
+      const matchSearch = !keyword || searchable.includes(keyword);
 
       const matchPeminatan =
         !peminatanFilter ||
@@ -258,7 +267,7 @@ export default function MahasiswaPage() {
       header: "Mahasiswa",
       render: (item) => (
         <div className="flex items-center gap-3">
-          <Avatar name={item.nama} size="md" />
+          <Avatar name={item.nama} src={item.avatarUrl} size="md" />
           <div className="min-w-0">
             <p className="truncate text-xs font-bold text-ink">{item.nama}</p>
             <p className="mt-0.5 truncate text-[10px] text-ink-faint">{item.email}</p>
@@ -296,6 +305,17 @@ export default function MahasiswaPage() {
       key: "peminatan",
       header: "Peminatan",
       render: (item) => <PeminatanBadge value={item.peminatan} size="xs" short />,
+    },
+    {
+      key: "simat",
+      header: "Status SIMAT",
+      render: (item) => (
+        <SimatLinkBadge
+          linked={item.simatLinked}
+          identitySource={item.identitySource}
+          mode={simatConfig?.mode}
+        />
+      ),
     },
     {
       key: "aksi",
@@ -453,12 +473,19 @@ export default function MahasiswaPage() {
               renderMobile={(item) => (
                 <article className="rounded-card border border-navy-100/70 bg-white p-4 shadow-soft">
                   <div className="flex items-start gap-3">
-                    <Avatar name={item.nama} size="md" />
+                    <Avatar name={item.nama} src={item.avatarUrl} size="md" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-bold text-ink">{item.nama}</p>
                       <p className="mt-0.5 truncate text-[10px] text-ink-faint">
                         {item.email}
                       </p>
+                      <div className="mt-1.5">
+                        <SimatLinkBadge
+                          linked={item.simatLinked}
+                          identitySource={item.identitySource}
+                          mode={simatConfig?.mode}
+                        />
+                      </div>
                     </div>
                     <PeminatanBadge value={item.peminatan} size="xs" short />
                   </div>
@@ -906,6 +933,51 @@ export default function MahasiswaPage() {
 /* -------------------------------------------------------------------------- */
 /* Local components                                                           */
 /* -------------------------------------------------------------------------- */
+
+function SimatLinkBadge({
+  linked,
+  identitySource,
+  mode,
+}: {
+  linked: boolean;
+  identitySource?: "simat" | "local";
+  mode?: SimatMode | null;
+}) {
+  if (linked) {
+    // Mode mock tidak pernah boleh diberi label "Terverifikasi SIMAT UNIRA".
+    if (mode === "mock") {
+      return <SimatIdentityBadge mode="mock" size="xs" />;
+    }
+
+    // Identitas tampilan baru dianggap terverifikasi bila berasal dari
+    // snapshot SIMAT yang sah untuk tautan akun tersebut.
+    if (identitySource === "simat") {
+      return <SimatIdentityBadge mode={mode ?? null} size="xs" />;
+    }
+
+    return (
+      <Badge
+        tone="amber"
+        size="xs"
+        title="Akun tertaut ke SIMAT, tetapi identitas tampilan belum dapat diverifikasi dari snapshot SIMAT."
+      >
+        <ShieldCheck className="size-3" />
+        Tertaut SIMAT
+      </Badge>
+    );
+  }
+
+  return (
+    <Badge
+      tone="slate"
+      size="xs"
+      title="Akun belum ditautkan ke SIMAT UNIRA."
+    >
+      <UserRound className="size-3" />
+      Akun Lokal
+    </Badge>
+  );
+}
 
 function TabButton({
   active,

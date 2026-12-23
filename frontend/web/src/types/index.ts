@@ -181,11 +181,25 @@ export interface SimpleMessageResponse {
 export interface Mahasiswa {
   id: number;
   userId: number;
+  /** Identitas tampilan: snapshot SIMAT terverifikasi bila tersedia, selain itu data lokal. */
   nama: string;
   email: string;
   nim: string;
   programStudi: string;
+  statusAkademik?: string | null;
   peminatan: PeminatanValue;
+  simatLinked: boolean;
+  identitySource?: "simat" | "local";
+  /** Data akun lokal yang dipakai untuk autentikasi dan formulir edit. */
+  localNama: string;
+  localEmail: string;
+  localNim: string;
+  localProgramStudi: string;
+  localAvatarUrl?: string | null;
+  /** Foto tampilan yang aman dimuat (SIMAT proxy atau avatar lokal). */
+  avatarUrl?: string | null;
+  avatarSource?: AvatarSource | null;
+  simatPhotoUrl?: string | null;
 }
 
 export interface MahasiswaListResponse {
@@ -315,4 +329,101 @@ export interface ApproveRegistrationPayload {
 
 export interface RejectRegistrationPayload {
   alasan: string;
+}
+
+export type SimatLinkRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface SimatLinkTarget {
+  id: number;
+  nama: string;
+  email: string;
+  role: Role;
+  status: AccountStatus;
+  claimNim: string | null;
+  nim: string | null;
+}
+
+export interface SimatLinkRequestItem {
+  id: number;
+  provider: string;
+  providerUserId: string;
+  simatNama: string;
+  simatEmail: string;
+  simatProgramStudi: string;
+  simatStatusAkademik: string;
+  targetUserId: number | null;
+  isNewAccount: boolean;
+  status: SimatLinkRequestStatus;
+  requestedAt: string | null;
+  reviewedAt: string | null;
+  rejectReason: string | null;
+  target: SimatLinkTarget | null;
+}
+
+export interface SimatLinkListParams {
+  status?: SimatLinkRequestStatus;
+  q?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface SimatLinkListResponse {
+  message: string;
+  data: SimatLinkRequestItem[];
+  total: number;
+  page: number;
+  limit: number;
+  counts: Record<SimatLinkRequestStatus, number>;
+}
+
+export interface ApproveSimatLinkResponse {
+  message: string;
+  data: {
+    id: number;
+    userId: number;
+    nama: string;
+    email: string;
+    nim: string;
+    programStudi: string;
+    isNewAccount: boolean;
+  };
+}
+
+export type VerificationQueueCategory = "SEMUA" | "LOKAL" | "SIMAT";
+
+export interface VerificationQueueLocalItem {
+  uid: string;
+  kategori: "LOKAL";
+  status: AccountStatus;
+  registration: RegistrationItem;
+}
+
+export interface VerificationQueueSimatItem {
+  uid: string;
+  kategori: "SIMAT";
+  status: AccountStatus;
+  link: SimatLinkRequestItem;
+}
+
+export type VerificationQueueItem =
+  | VerificationQueueLocalItem
+  | VerificationQueueSimatItem;
+
+export interface VerificationQueueParams {
+  kategori?: VerificationQueueCategory;
+  status?: AccountStatus;
+  q?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface VerificationQueueResponse {
+  message: string;
+  kategori: VerificationQueueCategory;
+  data: VerificationQueueItem[];
+  total: number;
+  page: number;
+  limit: number;
+  counts: Record<AccountStatus, number>;
+  pendingByCategory: Record<VerificationQueueCategory, number>;
 }

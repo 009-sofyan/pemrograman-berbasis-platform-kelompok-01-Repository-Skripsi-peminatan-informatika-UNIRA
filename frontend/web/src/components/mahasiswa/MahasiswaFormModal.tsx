@@ -49,10 +49,10 @@ export function MahasiswaFormModal({
     if (!open) return;
     if (mode === "edit" && target) {
       setForm({
-        nama: target.nama,
-        email: target.email,
-        nim: target.nim,
-        programStudi: target.programStudi,
+        nama: target.localNama ?? target.nama,
+        email: target.localEmail ?? target.email,
+        nim: target.localNim ?? target.nim,
+        programStudi: target.localProgramStudi ?? target.programStudi,
         peminatan: target.peminatan ?? "",
       });
     } else {
@@ -158,11 +158,23 @@ export function MahasiswaFormModal({
             Akun harus terdaftar lebih dulu melalui halaman Registrasi. Backend
             akan mencocokkan email dengan akun mahasiswa yang ada.
           </Callout>
+        ) : target?.identitySource === "simat" ? (
+          <Callout variant="info" icon={Info}>
+            Nama, email, NIM, dan program studi SIMAT yang terverifikasi
+            ditampilkan di daftar. Formulir ini mengubah data akun lokal untuk
+            login dan administrasi tanpa menimpa identitas SIMAT.
+          </Callout>
+        ) : target?.simatLinked ? (
+          <Callout variant="warning" icon={Info}>
+            Akun ini tertaut ke SIMAT, tetapi snapshot identitas terverifikasi
+            belum tersedia. Data lokal ditampilkan sampai identitas SIMAT
+            tersinkron saat mahasiswa login kembali.
+          </Callout>
         ) : null}
 
         {isEdit ? (
           <Input
-            label="Nama lengkap"
+            label="Nama lengkap (akun lokal)"
             value={form.nama}
             onChange={(event) => update("nama", event.target.value)}
             error={errors.nama}

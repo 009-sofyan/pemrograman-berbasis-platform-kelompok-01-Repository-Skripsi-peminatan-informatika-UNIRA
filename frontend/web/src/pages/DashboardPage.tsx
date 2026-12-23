@@ -80,7 +80,7 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { PeminatanChart } from "../components/dashboard/PeminatanChart";
 import { SkripsiCover } from "../components/skripsi/SkripsiCover";
 import { SkripsiPdfButton } from "../components/skripsi/SkripsiPdfButton";
-import { TendikRegistrationQueue } from "../components/tendik/TendikRegistrationQueue";
+import { TendikVerificationQueue } from "../components/tendik/TendikVerificationQueue";
 import {
   SimatIdentityBadge,
   simatBadgeMode,
@@ -620,7 +620,7 @@ export default function DashboardPage() {
             />
           </section>
 
-          <TendikRegistrationQueue />
+          <TendikVerificationQueue />
 
           <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
             <TendikRepositoryWorkspace
