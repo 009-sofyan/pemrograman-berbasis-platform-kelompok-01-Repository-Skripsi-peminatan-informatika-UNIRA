@@ -7,6 +7,11 @@ import { users, type UserAccountStatus } from "../db/users.js";
 import { AppError } from "../errors/AppError.js";
 import type { AuthRequest } from "../middlewares/authMiddleware.js";
 import {
+    createSimatProviderLink,
+    findPendingLinkRequestByUser,
+    rejectPendingLinkRequestByUser,
+} from "../services/simatLinkService.js";
+import {
     getValidatedQuery,
 } from "../validation/validate.js";
 import type {
@@ -182,6 +187,21 @@ export async function approveRegistration(
                     );
                 }
 
+                const pendingSimatLink = await findPendingLinkRequestByUser(
+                    tx,
+                    id
+                );
+
+                if (
+                    pendingSimatLink &&
+                    pendingSimatLink.providerUserId !== nim
+                ) {
+                    throw new AppError(
+                        409,
+                        "NIM harus sesuai dengan identitas SIMAT yang terverifikasi"
+                    );
+                }
+
                 const [nimOwner] = await tx
                     .select({ id: mahasiswa.id })
                     .from(mahasiswa)
@@ -205,10 +225,17 @@ export async function approveRegistration(
                     );
                 }
 
+                // Program studi akun yang mendaftar melalui SIMAT mengikuti
+                // snapshot identitas SIMAT yang terverifikasi, bukan isian body
+                // yang dapat berbeda dari data resmi.
+                const finalProgramStudi = pendingSimatLink
+                    ? pendingSimatLink.simatProgramStudi
+                    : programStudi;
+
                 await tx.insert(mahasiswa).values({
                     userId: id,
                     nim,
-                    programStudi,
+                    programStudi: finalProgramStudi,
                     peminatan: null,
                 });
 
@@ -220,21 +247,33 @@ export async function approveRegistration(
                         verifiedAt: new Date(),
                         rejectReason: null,
                         claimNim: nim,
-                        claimProgramStudi: programStudi,
+                        claimProgramStudi: finalProgramStudi,
                     })
                     .where(eq(users.id, id));
+
+                if (pendingSimatLink) {
+                    await createSimatProviderLink(tx, {
+                        userId: id,
+                        actorId,
+                        nim: pendingSimatLink.providerUserId,
+                        requestId: pendingSimatLink.id,
+                    });
+                }
 
                 return {
                     id: target.id,
                     nama: target.nama,
                     email: target.email,
                     nim,
-                    programStudi,
+                    programStudi: finalProgramStudi,
                 };
             });
         } catch (error) {
             if (isDuplicateEntry(error)) {
-                throw new AppError(409, "NIM sudah terdaftar");
+                throw new AppError(
+                    409,
+                    "NIM sudah terdaftar atau identitas SIMAT sudah tertaut ke akun lain"
+                );
             }
 
             throw error;
@@ -296,6 +335,8 @@ export async function rejectRegistration(
                     verifiedAt: new Date(),
                 })
                 .where(eq(users.id, id));
+
+            await rejectPendingLinkRequestByUser(tx, id, actorId, alasan);
         });
 
         return res.status(200).json({

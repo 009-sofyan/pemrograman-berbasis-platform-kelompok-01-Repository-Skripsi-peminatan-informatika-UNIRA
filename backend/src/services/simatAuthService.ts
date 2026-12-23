@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import jwt, { type SignOptions } from "jsonwebtoken";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 
 import {
   getJwtExpiresIn,
@@ -11,16 +11,28 @@ import {
 import { getSimatConfig, type SimatConfig } from "../config/simat.js";
 import { db } from "../db/index.js";
 import { mahasiswa } from "../db/mahasiswa.js";
+import {
+  simatLinkRequests,
+  type SimatLinkRequestStatus,
+} from "../db/simatLinkRequests.js";
+import { userAuthProviders } from "../db/userAuthProviders.js";
 import { users } from "../db/users.js";
+import { AppError } from "../errors/AppError.js";
 import {
   buildSimatIdentityClaims,
   composeUserProfile,
+  resolveSimatSnapshotThumbnail,
   type UserProfile,
 } from "./profileService.js";
 import type { SimatIdentityClaims } from "./simat/identity.js";
 import { getSimatClient } from "./simat/provider.js";
 import { SimatError, type SimatProfile } from "./simat/types.js";
 import { validateSimatProfile } from "./simat/validation.js";
+import {
+  PENDING_LINK_MESSAGE,
+  SIMAT_PROVIDER,
+  type DbTransaction,
+} from "./simatLinkService.js";
 
 const BCRYPT_ROUNDS = 10;
 
@@ -54,6 +66,14 @@ interface MatchedUser {
   nim: string;
   programStudi: string;
   peminatan: string | null;
+}
+
+interface ExistingLinkRequest {
+  id: number;
+  status: SimatLinkRequestStatus;
+  rejectReason: string | null;
+  targetUserId: number | null;
+  isNewAccount: boolean;
 }
 
 function isDuplicateEntry(error: unknown): boolean {
@@ -114,6 +134,174 @@ function activeResult(
   };
 }
 
+function rejectedMessage(reason: string | null | undefined): string {
+  const trimmed = (reason ?? "").trim();
+
+  return trimmed
+    ? `Penautan akun SIMAT ditolak oleh Tendik. Alasan: ${trimmed}`
+    : "Penautan akun SIMAT ditolak oleh Tendik.";
+}
+
+function accountRejectedMessage(reason: string | null | undefined): string {
+  const trimmed = (reason ?? "").trim();
+
+  return trimmed
+    ? `Akun kamu ditolak oleh Tendik. Alasan: ${trimmed}`
+    : "Akun kamu ditolak oleh Tendik.";
+}
+
+function reviewResult(message: string): SimatLoginResult {
+  return { type: "review", message };
+}
+
+function pendingResult(message: string): SimatLoginResult {
+  return { type: "pending", message };
+}
+
+interface LinkRequestInput {
+  nim: string;
+  nama: string;
+  email: string;
+  programStudi: string;
+  statusAkademik: string;
+  thumbnail: string | null;
+  targetUserId: number;
+  isNewAccount: boolean;
+}
+
+/**
+ * Membuat atau memakai ulang permintaan penautan untuk identitas SIMAT.
+ * Mengembalikan `false` bila permintaan yang sudah ada terikat ke akun lain
+ * sehingga Tendik perlu meninjaunya secara manual.
+ */
+async function upsertLinkRequest(
+  tx: DbTransaction,
+  existing: ExistingLinkRequest | null,
+  input: LinkRequestInput
+): Promise<boolean> {
+  // Satu akun hanya boleh memiliki satu permintaan penautan aktif. Bila akun
+  // sudah memiliki permintaan PENDING untuk identitas SIMAT lain, jangan
+  // menambah/menimpa permintaan baru; Tendik perlu meninjau konflik tersebut.
+  const [conflictingPending] = await tx
+    .select({ id: simatLinkRequests.id })
+    .from(simatLinkRequests)
+    .where(
+      and(
+        eq(simatLinkRequests.provider, SIMAT_PROVIDER),
+        eq(simatLinkRequests.targetUserId, input.targetUserId),
+        eq(simatLinkRequests.status, "PENDING"),
+        ne(simatLinkRequests.providerUserId, input.nim)
+      )
+    )
+    .limit(1)
+    .for("update");
+
+  if (conflictingPending) {
+    return false;
+  }
+
+  if (existing) {
+    if (
+      existing.targetUserId !== null &&
+      existing.targetUserId !== input.targetUserId
+    ) {
+      return false;
+    }
+
+    await tx
+      .update(simatLinkRequests)
+      .set({
+        simatNama: input.nama,
+        simatEmail: input.email,
+        simatProgramStudi: input.programStudi,
+        simatStatusAkademik: input.statusAkademik,
+        simatThumbnail: input.thumbnail,
+        targetUserId: input.targetUserId,
+        isNewAccount: input.isNewAccount,
+      })
+      .where(eq(simatLinkRequests.id, existing.id));
+
+    return true;
+  }
+
+  await tx.insert(simatLinkRequests).values({
+    provider: SIMAT_PROVIDER,
+    providerUserId: input.nim,
+    simatNama: input.nama,
+    simatEmail: input.email,
+    simatProgramStudi: input.programStudi,
+    simatStatusAkademik: input.statusAkademik,
+    simatThumbnail: input.thumbnail,
+    targetUserId: input.targetUserId,
+    isNewAccount: input.isNewAccount,
+    status: "PENDING",
+  });
+
+  return true;
+}
+
+/**
+ * Menyegarkan snapshot identitas SIMAT yang sudah disetujui saat pemilik
+ * tautan berhasil login ulang. Hanya baris APPROVED yang cocok dengan tautan
+ * pengguna yang diperbarui; baris berstatus lain tidak pernah ditimpa.
+ */
+async function refreshApprovedLinkSnapshot(
+  tx: DbTransaction,
+  input: LinkRequestInput
+): Promise<void> {
+  const [existing] = await tx
+    .select({
+      id: simatLinkRequests.id,
+      status: simatLinkRequests.status,
+      targetUserId: simatLinkRequests.targetUserId,
+    })
+    .from(simatLinkRequests)
+    .where(
+      and(
+        eq(simatLinkRequests.provider, SIMAT_PROVIDER),
+        eq(simatLinkRequests.providerUserId, input.nim)
+      )
+    )
+    .limit(1)
+    .for("update");
+
+  if (existing) {
+    if (
+      existing.status === "APPROVED" &&
+      existing.targetUserId === input.targetUserId
+    ) {
+      await tx
+        .update(simatLinkRequests)
+        .set({
+          simatNama: input.nama,
+          simatEmail: input.email,
+          simatProgramStudi: input.programStudi,
+          simatStatusAkademik: input.statusAkademik,
+          simatThumbnail: input.thumbnail,
+        })
+        .where(eq(simatLinkRequests.id, existing.id));
+    }
+
+    return;
+  }
+
+  // Tautan lama yang dibuat sebelum alur permintaan SIMAT tetap memperoleh
+  // snapshot terverifikasi dari login yang baru saja lolos validasi.
+  await tx.insert(simatLinkRequests).values({
+    provider: SIMAT_PROVIDER,
+    providerUserId: input.nim,
+    simatNama: input.nama,
+    simatEmail: input.email,
+    simatProgramStudi: input.programStudi,
+    simatStatusAkademik: input.statusAkademik,
+    simatThumbnail: input.thumbnail,
+    targetUserId: input.targetUserId,
+    isNewAccount: false,
+    status: "APPROVED",
+    reviewedAt: new Date(),
+  });
+}
+
 /**
  * Login mahasiswa melalui SIMAT.
  *
@@ -121,8 +309,13 @@ function activeResult(
  * 1. Minta access token SIMAT memakai NIM + password (hanya di memori).
  * 2. Ambil profil terverifikasi dari SIMAT.
  * 3. Validasi tipe akun, NIM, program studi Informatika, dan status akademik.
- * 4. Cocokkan dengan akun Repository berdasarkan NIM (bukan email).
- * 5. Terbitkan JWT Repository hanya untuk akun ACTIVE yang sudah terhubung.
+ * 4. Periksa tautan persisten `user_auth_providers`. Hanya tautan yang sudah
+ *    disetujui Tendik yang dapat menerbitkan sesi.
+ * 5. Bila belum tertaut (termasuk akun lama yang NIM-nya cocok), buat
+ *    permintaan penautan untuk ditinjau Tendik. Akun lama tidak pernah
+ *    ditautkan otomatis hanya karena NIM atau email sama.
+ * 6. Akun baru tetap dibuat `PENDING_VERIFICATION` dan ditautkan secara
+ *    transaksional saat Tendik menyetujui pendaftaran/penautan.
  *
  * Password dan token SIMAT tidak pernah disimpan atau dicatat.
  */
@@ -216,9 +409,9 @@ export async function loginWithSimat(
   try {
     return await matchAndAuthenticate(profile, config);
   } catch (error) {
-    // Bila dua permintaan berbarengan membuat akun untuk NIM yang sama,
-    // ulangi pencocokan sekali agar permintaan kedua memakai akun yang sudah
-    // ada dan tidak membuat duplikat.
+    // Bila dua permintaan berbarengan membuat akun/permintaan penautan untuk
+    // NIM yang sama, ulangi pencocokan sekali agar permintaan kedua memakai
+    // baris yang sudah ada dan tidak membuat duplikat.
     if (isDuplicateEntry(error)) {
       return matchAndAuthenticate(profile, config);
     }
@@ -233,8 +426,173 @@ async function matchAndAuthenticate(
 ): Promise<SimatLoginResult> {
   const nim = profile.nim.trim();
   const email = profile.email.trim().toLowerCase();
+  const nama = profile.nama.trim();
+  const statusAkademik = profile.status.trim();
+  const snapshotThumbnail = resolveSimatSnapshotThumbnail(
+    profile.thumbnail,
+    config
+  );
 
   return db.transaction(async (tx) => {
+    // 1. Tautan persisten yang sudah disetujui Tendik menjadi satu-satunya
+    //    jalur yang boleh menerbitkan sesi SIMAT.
+    const [link] = await tx
+      .select({
+        id: userAuthProviders.id,
+        userId: userAuthProviders.userId,
+      })
+      .from(userAuthProviders)
+      .where(
+        and(
+          eq(userAuthProviders.provider, SIMAT_PROVIDER),
+          eq(userAuthProviders.providerUserId, nim)
+        )
+      )
+      .limit(1)
+      .for("update");
+
+    if (link) {
+      const [linked] = await tx
+        .select({
+          id: users.id,
+          nama: users.nama,
+          email: users.email,
+          role: users.role,
+          status: users.status,
+          rejectReason: users.rejectReason,
+          avatarUrl: users.avatarUrl,
+          createdAt: users.createdAt,
+          nim: mahasiswa.nim,
+          programStudi: mahasiswa.programStudi,
+          peminatan: mahasiswa.peminatan,
+        })
+        .from(users)
+        .leftJoin(mahasiswa, eq(mahasiswa.userId, users.id))
+        .where(eq(users.id, link.userId))
+        .limit(1)
+        .for("update");
+
+      if (!linked || linked.role !== "mahasiswa") {
+        return reviewResult(
+          "Akun yang tertaut ke identitas SIMAT bukan akun mahasiswa. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
+      }
+
+      // Tautan persisten wajib cocok dengan NIM mahasiswa milik akun. Jika
+      // berbeda, jangan terbitkan sesi; Tendik perlu meninjau data tautan.
+      if (linked.nim === null || linked.nim !== nim) {
+        return reviewResult(
+          "NIM akun Repository tidak sesuai dengan identitas SIMAT yang terverifikasi. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
+      }
+
+      if (linked.status === "PENDING_VERIFICATION") {
+        return pendingResult(PENDING_MESSAGE);
+      }
+
+      if (linked.status === "REJECTED") {
+        return reviewResult(accountRejectedMessage(linked.rejectReason));
+      }
+
+      if (linked.programStudi === null) {
+        return reviewResult(
+          "Data mahasiswa pada tautan SIMAT belum lengkap. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
+      }
+
+      await tx
+        .update(userAuthProviders)
+        .set({ lastVerifiedAt: new Date() })
+        .where(eq(userAuthProviders.id, link.id));
+
+      await refreshApprovedLinkSnapshot(tx, {
+        nim,
+        nama,
+        email,
+        programStudi: config.prodiNama,
+        statusAkademik,
+        thumbnail: snapshotThumbnail,
+        targetUserId: linked.id,
+        isNewAccount: false,
+      });
+
+      return activeResult(
+        {
+          id: linked.id,
+          nama: linked.nama,
+          email: linked.email,
+          role: "mahasiswa",
+          status: linked.status,
+          rejectReason: linked.rejectReason,
+          avatarUrl: linked.avatarUrl,
+          createdAt: linked.createdAt,
+          nim: linked.nim,
+          programStudi: linked.programStudi,
+          peminatan: linked.peminatan,
+        },
+        profile,
+        config
+      );
+    }
+
+    const [existingRequestRow] = await tx
+      .select({
+        id: simatLinkRequests.id,
+        status: simatLinkRequests.status,
+        rejectReason: simatLinkRequests.rejectReason,
+        targetUserId: simatLinkRequests.targetUserId,
+        isNewAccount: simatLinkRequests.isNewAccount,
+      })
+      .from(simatLinkRequests)
+      .where(
+        and(
+          eq(simatLinkRequests.provider, SIMAT_PROVIDER),
+          eq(simatLinkRequests.providerUserId, nim)
+        )
+      )
+      .limit(1)
+      .for("update");
+
+    const existingRequest: ExistingLinkRequest | null = existingRequestRow
+      ? {
+          id: existingRequestRow.id,
+          status: existingRequestRow.status,
+          rejectReason: existingRequestRow.rejectReason,
+          targetUserId: existingRequestRow.targetUserId,
+          isNewAccount: existingRequestRow.isNewAccount,
+        }
+      : null;
+
+    if (existingRequest?.status === "REJECTED") {
+      return reviewResult(rejectedMessage(existingRequest.rejectReason));
+    }
+
+    if (existingRequest?.status === "APPROVED") {
+      return reviewResult(
+        "Tautan akun SIMAT perlu ditinjau ulang oleh Tendik. " +
+          "Hubungi Tendik untuk peninjauan."
+      );
+    }
+
+    const requestInput = (
+      targetUserId: number,
+      isNewAccount: boolean
+    ): LinkRequestInput => ({
+      nim,
+      nama,
+      email,
+      programStudi: config.prodiNama,
+      statusAkademik,
+      thumbnail: snapshotThumbnail,
+      targetUserId,
+      isNewAccount,
+    });
+
+    // 2. Akun lama dengan NIM yang sama. Identitas SIMAT sudah terverifikasi,
+    //    tetapi tautan tetap harus disetujui Tendik (tidak ada akses otomatis).
     const [byNim] = await tx
       .select({
         id: users.id,
@@ -266,15 +624,75 @@ async function matchAndAuthenticate(
         .limit(1);
 
       if (emailOwner && emailOwner.id !== byNim.id) {
-        return {
-          type: "review",
-          message:
-            "Email SIMAT sudah terhubung ke akun Repository lain. " +
-            "Hubungi Tendik untuk peninjauan sebelum akun dihubungkan.",
-        };
+        // Tetap catat permintaan agar Tendik dapat melihat konflik identitas
+        // dan memutuskan. Persetujuan tetap akan ditolak selama email SIMAT
+        // masih dimiliki akun Repository lain.
+        const saved = await upsertLinkRequest(
+          tx,
+          existingRequest,
+          requestInput(byNim.id, false)
+        );
+
+        if (!saved) {
+          return reviewResult(
+            "Permintaan penautan akun SIMAT untuk identitas ini sedang ditinjau Tendik. " +
+              "Hubungi Tendik untuk peninjauan."
+          );
+        }
+
+        return reviewResult(
+          "Email SIMAT sudah terhubung ke akun Repository lain. " +
+            "Hubungi Tendik untuk peninjauan sebelum akun dihubungkan."
+        );
       }
 
-      return resolveExistingAccount(byNim, profile, config);
+      if (byNim.role !== "mahasiswa") {
+        return reviewResult(
+          "Akun dengan NIM ini bukan akun mahasiswa. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
+      }
+
+      if (byNim.status === "PENDING_VERIFICATION") {
+        return pendingResult(PENDING_MESSAGE);
+      }
+
+      if (byNim.status === "REJECTED") {
+        return reviewResult(accountRejectedMessage(byNim.rejectReason));
+      }
+
+      const [userLink] = await tx
+        .select({ providerUserId: userAuthProviders.providerUserId })
+        .from(userAuthProviders)
+        .where(
+          and(
+            eq(userAuthProviders.userId, byNim.id),
+            eq(userAuthProviders.provider, SIMAT_PROVIDER)
+          )
+        )
+        .limit(1);
+
+      if (userLink && userLink.providerUserId !== nim) {
+        return reviewResult(
+          "Akun Repository dengan NIM ini sudah tertaut ke identitas SIMAT lain. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
+      }
+
+      const saved = await upsertLinkRequest(
+        tx,
+        existingRequest,
+        requestInput(byNim.id, false)
+      );
+
+      if (!saved) {
+        return reviewResult(
+          "Permintaan penautan akun SIMAT untuk identitas ini sedang ditinjau Tendik. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
+      }
+
+      return pendingResult(PENDING_LINK_MESSAGE);
     }
 
     const [byEmail] = await tx
@@ -286,7 +704,8 @@ async function matchAndAuthenticate(
       })
       .from(users)
       .where(eq(users.email, email))
-      .limit(1);
+      .limit(1)
+      .for("update");
 
     if (byEmail) {
       const samePendingClaim =
@@ -295,15 +714,44 @@ async function matchAndAuthenticate(
         (byEmail.claimNim ?? "").trim() === nim;
 
       if (samePendingClaim) {
-        return { type: "pending", message: PENDING_MESSAGE };
+        const saved = await upsertLinkRequest(
+          tx,
+          existingRequest,
+          requestInput(byEmail.id, true)
+        );
+
+        if (!saved) {
+          return reviewResult(
+            "Permintaan penautan akun SIMAT untuk identitas ini sedang ditinjau Tendik. " +
+              "Hubungi Tendik untuk peninjauan."
+          );
+        }
+
+        return pendingResult(PENDING_MESSAGE);
       }
 
-      return {
-        type: "review",
-        message:
-          "Email SIMAT sudah terhubung ke akun Repository lain. " +
-          "Hubungi Tendik untuk peninjauan sebelum akun dihubungkan.",
-      };
+      // Email sudah dimiliki akun lain. Catat untuk ditinjau Tendik, tetapi
+      // jangan pernah menganggap kecocokan email sebagai bukti kepemilikan.
+      const conflictTargetIsNew =
+        byEmail.role === "mahasiswa" &&
+        byEmail.status === "PENDING_VERIFICATION";
+      const saved = await upsertLinkRequest(
+        tx,
+        existingRequest,
+        requestInput(byEmail.id, conflictTargetIsNew)
+      );
+
+      if (!saved) {
+        return reviewResult(
+          "Permintaan penautan akun SIMAT untuk identitas ini sedang ditinjau Tendik. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
+      }
+
+      return reviewResult(
+        "Email SIMAT sudah terhubung ke akun Repository lain. " +
+          "Hubungi Tendik untuk peninjauan sebelum akun dihubungkan."
+      );
     }
 
     const [byClaimNim] = await tx
@@ -315,39 +763,52 @@ async function matchAndAuthenticate(
       })
       .from(users)
       .where(and(eq(users.role, "mahasiswa"), eq(users.claimNim, nim)))
-      .limit(1);
+      .limit(1)
+      .for("update");
 
     if (byClaimNim) {
-      if (byClaimNim.status === "PENDING_VERIFICATION") {
-        // Email SIMAT yang sama dengan klaim lokal dianggap milik orang yang
-        // sama. Bila email berbeda, ada kemungkinan klaim dibuat pihak lain,
-        // jadi harus ditinjau Tendik dan tidak boleh langsung dianggap pending.
-        const claimEmail = (byClaimNim.email ?? "").trim().toLowerCase();
+      const conflictTargetIsNew =
+        byClaimNim.role === "mahasiswa" &&
+        byClaimNim.status === "PENDING_VERIFICATION";
+      const saved = await upsertLinkRequest(
+        tx,
+        existingRequest,
+        requestInput(byClaimNim.id, conflictTargetIsNew)
+      );
 
-        if (claimEmail === email) {
-          return { type: "pending", message: PENDING_MESSAGE };
-        }
+      if (!saved) {
+        return reviewResult(
+          "Permintaan penautan akun SIMAT untuk identitas ini sedang ditinjau Tendik. " +
+            "Hubungi Tendik untuk peninjauan."
+        );
       }
 
-      return {
-        type: "review",
-        message:
-          "Data akun dengan NIM ini perlu ditinjau. " +
-          "Hubungi Tendik untuk peninjauan.",
-      };
+      return reviewResult(
+        "Data akun dengan NIM ini perlu ditinjau. " +
+          "Hubungi Tendik untuk peninjauan."
+      );
     }
 
-    // Akun baru tetap mengikuti mekanisme persetujuan Tendik. Baris
-    // `mahasiswa` dibuat pada transaksi persetujuan yang sudah ada, bukan di
-    // sini. Password SIMAT tidak disimpan; kolom password diisi hash acak
-    // yang tidak diketahui siapa pun.
+    // Bila masih ada permintaan tertaut ke akun lain yang belum selesai,
+    // jangan membuat akun baru; Tendik perlu meninjau pemetaan tersebut.
+    if (existingRequest && existingRequest.targetUserId !== null) {
+      return reviewResult(
+        "Permintaan penautan akun SIMAT untuk identitas ini sedang ditinjau Tendik. " +
+          "Hubungi Tendik untuk peninjauan."
+      );
+    }
+
+    // 3. Akun baru tetap mengikuti mekanisme persetujuan Tendik. Baris
+    //    `mahasiswa` dan tautan provider dibuat pada transaksi persetujuan
+    //    Tendik, bukan di sini. Password SIMAT tidak disimpan; kolom password
+    //    diisi hash acak yang tidak diketahui siapa pun.
     const randomPasswordHash = await bcrypt.hash(
       randomBytes(32).toString("hex"),
       BCRYPT_ROUNDS
     );
 
-    await tx.insert(users).values({
-      nama: profile.nama.trim(),
+    const [insertedUser] = await tx.insert(users).values({
+      nama,
       email,
       password: randomPasswordHash,
       role: "mahasiswa",
@@ -356,38 +817,19 @@ async function matchAndAuthenticate(
       claimProgramStudi: config.prodiNama,
     });
 
-    return { type: "pending", message: PENDING_MESSAGE };
+    const saved = await upsertLinkRequest(
+      tx,
+      existingRequest,
+      requestInput(insertedUser.insertId, true)
+    );
+
+    if (!saved) {
+      throw new AppError(
+        409,
+        "Permintaan penautan akun SIMAT perlu ditinjau Tendik."
+      );
+    }
+
+    return pendingResult(PENDING_MESSAGE);
   });
-}
-
-function resolveExistingAccount(
-  user: MatchedUser,
-  profile: SimatProfile,
-  config: SimatConfig
-): SimatLoginResult {
-  if (user.role !== "mahasiswa") {
-    return {
-      type: "review",
-      message:
-        "Akun dengan NIM ini bukan akun mahasiswa. " +
-        "Hubungi Tendik untuk peninjauan.",
-    };
-  }
-
-  if (user.status === "PENDING_VERIFICATION") {
-    return { type: "pending", message: PENDING_MESSAGE };
-  }
-
-  if (user.status === "REJECTED") {
-    const reason = user.rejectReason?.trim();
-
-    return {
-      type: "review",
-      message: reason
-        ? `Akun kamu ditolak oleh Tendik. Alasan: ${reason}`
-        : "Akun kamu ditolak oleh Tendik.",
-    };
-  }
-
-  return activeResult(user, profile, config);
 }

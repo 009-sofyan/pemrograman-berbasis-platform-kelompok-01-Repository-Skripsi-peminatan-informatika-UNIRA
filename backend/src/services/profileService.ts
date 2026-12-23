@@ -79,6 +79,44 @@ export async function getUserProfileRow(
 }
 
 /**
+ * Membersihkan path foto relatif SIMAT. URL absolut, host lain, path naik
+ * (`..`), backslash, dan nilai yang terlalu panjang ditolak.
+ */
+export function sanitizeSimatThumbnail(
+  thumbnail: string | null | undefined
+): string | null {
+  if (!thumbnail) return null;
+
+  const rawPath = thumbnail.trim().replace(/\\/g, "/");
+
+  if (
+    !rawPath ||
+    rawPath.length > 500 ||
+    rawPath.includes("..") ||
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(rawPath) ||
+    rawPath.startsWith("//")
+  ) {
+    return null;
+  }
+
+  return rawPath;
+}
+
+/**
+ * Path foto yang boleh disimpan sebagai snapshot identitas SIMAT. Foto hanya
+ * disimpan bila fitur foto aktif dan basis URL foto sudah dikonfigurasi.
+ */
+export function resolveSimatSnapshotThumbnail(
+  thumbnail: string | null | undefined,
+  config: SimatConfig
+): string | null {
+  if (!config.photoEnabled) return null;
+  if (!config.photoBaseUrl && !config.baseUrl) return null;
+
+  return sanitizeSimatThumbnail(thumbnail);
+}
+
+/**
  * Membentuk klaim identitas SIMAT dari profil yang sudah divalidasi.
  *
  * Path foto hanya dimasukkan bila pemakaian foto SIMAT sudah diizinkan lewat
@@ -89,10 +127,7 @@ export function buildSimatIdentityClaims(
   profile: SimatProfile,
   config: SimatConfig
 ): SimatIdentityClaims {
-  const thumbnail =
-    config.photoEnabled && (config.photoBaseUrl || config.baseUrl)
-      ? profile.thumbnail?.trim()
-      : undefined;
+  const thumbnail = resolveSimatSnapshotThumbnail(profile.thumbnail, config);
 
   const claims: SimatIdentityClaims = {
     nim: profile.nim.trim(),
@@ -121,18 +156,13 @@ export function resolveSimatPhotoUrl(
   const config = getSimatConfig();
   const rawBase = config.photoBaseUrl || config.baseUrl;
 
-  if (!config.photoEnabled || !rawBase || !thumbnail) {
+  if (!config.photoEnabled || !rawBase) {
     return null;
   }
 
-  const rawPath = thumbnail.trim().replace(/\\/g, "/");
+  const rawPath = sanitizeSimatThumbnail(thumbnail);
 
-  if (
-    !rawPath ||
-    rawPath.includes("..") ||
-    /^[a-z][a-z0-9+.-]*:\/\//i.test(rawPath) ||
-    rawPath.startsWith("//")
-  ) {
+  if (!rawPath) {
     return null;
   }
 

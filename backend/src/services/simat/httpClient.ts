@@ -38,6 +38,70 @@ const MAX_RESPONSE_BYTES = 512 * 1024;
  */
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
 
+/**
+ * Membaca body respons secara streaming sambil menghitung byte. Begitu batas
+ * terlampaui, pembaca dibatalkan agar koneksi/body tidak perlu dihabiskan dan
+ * tidak pernah seluruhnya tertampung di memori. Bila `exceeded` true, `text`
+ * hanya berisi potongan sampai batas untuk kebutuhan klasifikasi error.
+ */
+async function readBodyTextWithLimit(
+  response: Response,
+  maxBytes: number
+): Promise<{ text: string; exceeded: boolean }> {
+  const body = response.body;
+
+  if (!body) {
+    return { text: "", exceeded: false };
+  }
+
+  const reader = body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let exceeded = false;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      const remaining = maxBytes - total;
+
+      if (value.byteLength > remaining) {
+        if (remaining > 0) {
+          chunks.push(Buffer.from(value.subarray(0, remaining)));
+          total += remaining;
+        }
+
+        exceeded = true;
+
+        try {
+          await reader.cancel();
+        } catch {
+          // Diabaikan: stream mungkin sudah ditutup oleh runtime.
+        }
+
+        break;
+      }
+
+      chunks.push(Buffer.from(value));
+      total += value.byteLength;
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Diabaikan: lock sudah dilepas saat stream dibatalkan.
+    }
+  }
+
+  return {
+    text: Buffer.concat(chunks).toString("utf8"),
+    exceeded,
+  };
+}
+
 type ErrorOrigin = "api" | "gateway" | "empty";
 
 interface ErrorResponseInfo {
@@ -423,8 +487,10 @@ export class HttpSimatClient implements SimatClient {
     let text = "";
 
     try {
-      const buffer = Buffer.from(await response.arrayBuffer());
-      text = buffer.subarray(0, MAX_ERROR_BODY_BYTES).toString("utf8");
+      ({ text } = await readBodyTextWithLimit(
+        response,
+        MAX_ERROR_BODY_BYTES
+      ));
     } catch {
       return { origin: "empty", apiStatus: null, apiTitle: null, contentType };
     }
@@ -462,10 +528,10 @@ export class HttpSimatClient implements SimatClient {
   }
 
   private async readJson(response: Response): Promise<unknown> {
-    let text: string;
+    let result: { text: string; exceeded: boolean };
 
     try {
-      text = await response.text();
+      result = await readBodyTextWithLimit(response, MAX_RESPONSE_BYTES);
     } catch {
       throw new SimatError(
         "unavailable",
@@ -474,15 +540,17 @@ export class HttpSimatClient implements SimatClient {
       );
     }
 
-    if (!text) return null;
-
-    if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
+    if (result.exceeded) {
       throw new SimatError(
         "malformed",
         502,
         "Respons layanan SIMAT terlalu besar."
       );
     }
+
+    const text = result.text;
+
+    if (!text) return null;
 
     try {
       return JSON.parse(text) as unknown;

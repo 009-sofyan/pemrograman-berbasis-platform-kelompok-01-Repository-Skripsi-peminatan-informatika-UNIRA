@@ -16,6 +16,12 @@ export const ACCOUNT_STATUS_VALUES = [
     "REJECTED",
 ] as const;
 
+export const SIMAT_LINK_REQUEST_STATUS_VALUES = [
+    "PENDING",
+    "APPROVED",
+    "REJECTED",
+] as const;
+
 export const PASSWORD_MAX_BYTES = 72;
 
 const currentYear = new Date().getFullYear();
@@ -268,6 +274,43 @@ export const tendikRegistrationQuerySchema = z
     })
     .strict();
 
+export const VERIFICATION_QUEUE_CATEGORY_VALUES = [
+    "SEMUA",
+    "LOKAL",
+    "SIMAT",
+] as const;
+
+export const tendikVerificationQueueQuerySchema = z
+    .object({
+        kategori: z
+            .enum(VERIFICATION_QUEUE_CATEGORY_VALUES, {
+                error: "Kategori antrean tidak valid",
+            })
+            .optional(),
+        status: z
+            .enum(ACCOUNT_STATUS_VALUES, {
+                error: "Status verifikasi tidak valid",
+            })
+            .optional(),
+        q: searchQuerySchema,
+        page: pageQuerySchema,
+        limit: limitQuerySchema,
+    })
+    .strict();
+
+export const tendikSimatLinkQuerySchema = z
+    .object({
+        status: z
+            .enum(SIMAT_LINK_REQUEST_STATUS_VALUES, {
+                error: "Status permintaan tautan tidak valid",
+            })
+            .optional(),
+        q: searchQuerySchema,
+        page: pageQuerySchema,
+        limit: limitQuerySchema,
+    })
+    .strict();
+
 export const approveRegistrationSchema = z
     .object({
         nim: z
@@ -334,6 +377,12 @@ export type UpdateSkripsiInput = z.infer<typeof updateSkripsiSchema>;
 export type SkripsiListQuery = z.infer<typeof skripsiListQuerySchema>;
 export type TendikRegistrationQuery = z.infer<
     typeof tendikRegistrationQuerySchema
+>;
+export type TendikVerificationQueueQuery = z.infer<
+    typeof tendikVerificationQueueQuerySchema
+>;
+export type TendikSimatLinkQuery = z.infer<
+    typeof tendikSimatLinkQuerySchema
 >;
 export type ApproveRegistrationInput = z.infer<
     typeof approveRegistrationSchema

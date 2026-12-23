@@ -3,12 +3,117 @@ import type { NextFunction, Response } from "express";
 import { db } from "../db/index.js";
 import { users } from "../db/users.js";
 import { mahasiswa } from "../db/mahasiswa.js";
+import { simatLinkRequests } from "../db/simatLinkRequests.js";
+import { userAuthProviders } from "../db/userAuthProviders.js";
 import type { AuthRequest } from "../middlewares/authMiddleware.js";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
+import {
+  resolveSimatPhotoUrl,
+  type AvatarSource,
+} from "../services/profileService.js";
+import { SIMAT_PROVIDER } from "../services/simatLinkService.js";
+import { toPublicAvatarUrl } from "../utils/uploads.js";
 import type {
   CreateMahasiswaInput,
   UpdateMahasiswaInput,
 } from "../validation/schemas.js";
+
+const MAHASISWA_DISPLAY_SELECTION = {
+  id: mahasiswa.id,
+  userId: users.id,
+  localNama: users.nama,
+  localEmail: users.email,
+  localAvatarUrl: users.avatarUrl,
+  localNim: mahasiswa.nim,
+  localProgramStudi: mahasiswa.programStudi,
+  peminatan: mahasiswa.peminatan,
+  simatProviderId: userAuthProviders.id,
+  simatProviderUserId: userAuthProviders.providerUserId,
+  simatNama: simatLinkRequests.simatNama,
+  simatEmail: simatLinkRequests.simatEmail,
+  simatProgramStudi: simatLinkRequests.simatProgramStudi,
+  simatStatusAkademik: simatLinkRequests.simatStatusAkademik,
+  simatThumbnail: simatLinkRequests.simatThumbnail,
+  simatSnapshotProviderUserId: simatLinkRequests.providerUserId,
+  simatSnapshotTargetUserId: simatLinkRequests.targetUserId,
+  simatSnapshotStatus: simatLinkRequests.status,
+} as const;
+
+interface MahasiswaDisplayRow {
+  id: number;
+  userId: number;
+  localNama: string;
+  localEmail: string;
+  localAvatarUrl: string | null;
+  localNim: string;
+  localProgramStudi: string;
+  peminatan: string | null;
+  simatProviderId: number | null;
+  simatProviderUserId: string | null;
+  simatNama: string | null;
+  simatEmail: string | null;
+  simatProgramStudi: string | null;
+  simatStatusAkademik: string | null;
+  simatThumbnail: string | null;
+  simatSnapshotProviderUserId: string | null;
+  simatSnapshotTargetUserId: number | null;
+  simatSnapshotStatus: "PENDING" | "APPROVED" | "REJECTED" | null;
+}
+
+/**
+ * Memisahkan identitas tampilan dari data akun lokal.
+ *
+ * Identitas tampilan hanya memakai snapshot SIMAT yang berstatus APPROVED dan
+ * benar-benar cocok dengan tautan `user_auth_providers` milik akun. Data lokal
+ * tetap dikirim terpisah untuk formulir edit dan autentikasi.
+ */
+function composeMahasiswaResponse(row: MahasiswaDisplayRow) {
+  const simatLinked = row.simatProviderId !== null;
+  const hasVerifiedSnapshot =
+    simatLinked &&
+    row.simatSnapshotStatus === "APPROVED" &&
+    row.simatProviderUserId !== null &&
+    row.simatSnapshotProviderUserId === row.simatProviderUserId &&
+    row.simatSnapshotTargetUserId === row.userId &&
+    row.simatNama !== null &&
+    row.simatEmail !== null &&
+    row.simatProgramStudi !== null &&
+    row.simatStatusAkademik !== null;
+
+  const localAvatarUrl = toPublicAvatarUrl(row.localAvatarUrl);
+  const simatPhotoUrl = hasVerifiedSnapshot
+    ? resolveSimatPhotoUrl(row.userId, row.simatThumbnail)
+    : null;
+  const avatarUrl = simatPhotoUrl ?? localAvatarUrl;
+  const avatarSource: AvatarSource | null = simatPhotoUrl
+    ? "simat"
+    : localAvatarUrl
+      ? "local"
+      : null;
+
+  return {
+    id: row.id,
+    userId: row.userId,
+    nama: hasVerifiedSnapshot ? row.simatNama! : row.localNama,
+    email: hasVerifiedSnapshot ? row.simatEmail! : row.localEmail,
+    nim: hasVerifiedSnapshot ? row.simatSnapshotProviderUserId! : row.localNim,
+    programStudi: hasVerifiedSnapshot
+      ? row.simatProgramStudi!
+      : row.localProgramStudi,
+    statusAkademik: hasVerifiedSnapshot ? row.simatStatusAkademik! : null,
+    peminatan: row.peminatan,
+    simatLinked,
+    identitySource: hasVerifiedSnapshot ? ("simat" as const) : ("local" as const),
+    localNama: row.localNama,
+    localEmail: row.localEmail,
+    localNim: row.localNim,
+    localProgramStudi: row.localProgramStudi,
+    localAvatarUrl,
+    avatarUrl,
+    avatarSource,
+    simatPhotoUrl,
+  };
+}
 
 
 export const createMahasiswa = async (
@@ -108,19 +213,32 @@ export const getMahasiswa = async (
       });
     }
 
-    const data = await db
-      .select({
-        id: mahasiswa.id,
-        userId: users.id,
-        nama: users.nama,
-        email: users.email,
-        nim: mahasiswa.nim,
-        programStudi: mahasiswa.programStudi,
-        peminatan: mahasiswa.peminatan,
-      })
+    const rows = await db
+      .select(MAHASISWA_DISPLAY_SELECTION)
       .from(mahasiswa)
       .innerJoin(users, eq(mahasiswa.userId, users.id))
+      .leftJoin(
+        userAuthProviders,
+        and(
+          eq(userAuthProviders.userId, users.id),
+          eq(userAuthProviders.provider, SIMAT_PROVIDER)
+        )
+      )
+      .leftJoin(
+        simatLinkRequests,
+        and(
+          eq(simatLinkRequests.provider, SIMAT_PROVIDER),
+          eq(simatLinkRequests.status, "APPROVED"),
+          eq(
+            simatLinkRequests.providerUserId,
+            userAuthProviders.providerUserId
+          ),
+          eq(simatLinkRequests.targetUserId, users.id)
+        )
+      )
       .orderBy(desc(mahasiswa.id));
+
+    const data = rows.map((row) => composeMahasiswaResponse(row));
 
     return res.status(200).json({
       message: "Daftar mahasiswa berhasil diambil",
@@ -153,26 +271,39 @@ export const getMahasiswaById = async (
       });
     }
 
-    const [data] = await db
-      .select({
-        id: mahasiswa.id,
-        userId: users.id,
-        nama: users.nama,
-        email: users.email,
-        nim: mahasiswa.nim,
-        programStudi: mahasiswa.programStudi,
-        peminatan: mahasiswa.peminatan,
-      })
+    const [row] = await db
+      .select(MAHASISWA_DISPLAY_SELECTION)
       .from(mahasiswa)
       .innerJoin(users, eq(mahasiswa.userId, users.id))
+      .leftJoin(
+        userAuthProviders,
+        and(
+          eq(userAuthProviders.userId, users.id),
+          eq(userAuthProviders.provider, SIMAT_PROVIDER)
+        )
+      )
+      .leftJoin(
+        simatLinkRequests,
+        and(
+          eq(simatLinkRequests.provider, SIMAT_PROVIDER),
+          eq(simatLinkRequests.status, "APPROVED"),
+          eq(
+            simatLinkRequests.providerUserId,
+            userAuthProviders.providerUserId
+          ),
+          eq(simatLinkRequests.targetUserId, users.id)
+        )
+      )
       .where(eq(mahasiswa.id, id))
       .limit(1);
 
-    if (!data) {
+    if (!row) {
       return res.status(404).json({
         message: "Mahasiswa tidak ditemukan",
       });
     }
+
+    const data = composeMahasiswaResponse(row);
 
     return res.status(200).json({
       message: "Detail mahasiswa berhasil diambil",
@@ -204,19 +335,6 @@ export const updateMahasiswa = async (
       });
     }
 
-    const [data] = await db
-      .select()
-      .from(mahasiswa)
-      .innerJoin(users, eq(mahasiswa.userId, users.id))
-      .where(eq(mahasiswa.id, id))
-      .limit(1);
-
-    if (!data) {
-      return res.status(404).json({
-        message: "Mahasiswa tidak ditemukan",
-      });
-    }
-
     // Body sudah divalidasi oleh updateMahasiswaSchema.
     const { nama, email, nim, programStudi, peminatan } =
       req.body as UpdateMahasiswaInput;
@@ -224,50 +342,105 @@ export const updateMahasiswa = async (
     const emailNormalized = email;
     const nimNormalized = nim;
 
-    const [existingEmail] = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, emailNormalized))
-      .limit(1);
+    const result = await db.transaction(async (tx) => {
+      const [data] = await tx
+        .select()
+        .from(mahasiswa)
+        .innerJoin(users, eq(mahasiswa.userId, users.id))
+        .where(eq(mahasiswa.id, id))
+        .limit(1)
+        .for("update");
 
-    if (existingEmail && existingEmail.id !== data.users.id) {
-      return res.status(409).json({
-        message: "Email sudah digunakan",
-      });
-    }
+      if (!data) {
+        return {
+          status: 404 as const,
+          body: { message: "Mahasiswa tidak ditemukan" },
+        };
+      }
 
-    const [existingNim] = await db
-      .select()
-      .from(mahasiswa)
-      .where(eq(mahasiswa.nim, nimNormalized))
-      .limit(1);
+      const [simatLink] = await tx
+        .select({ id: userAuthProviders.id })
+        .from(userAuthProviders)
+        .where(
+          and(
+            eq(userAuthProviders.userId, data.users.id),
+            eq(userAuthProviders.provider, SIMAT_PROVIDER)
+          )
+        )
+        .limit(1)
+        .for("update");
 
-    if (existingNim && existingNim.id !== id) {
-      return res.status(409).json({
-        message: "NIM sudah digunakan",
-      });
-    }
+      // Identitas akun yang tertaut SIMAT adalah snapshot terverifikasi.
+      // Tendik tetap boleh memperbarui peminatan, tetapi tidak boleh
+      // mengubah nama/email/NIM/program studi lokal akun tersebut.
+      if (simatLink) {
+        const identityChanged =
+          nama !== data.users.nama ||
+          emailNormalized !== data.users.email ||
+          nimNormalized !== data.mahasiswa.nim ||
+          programStudi !== data.mahasiswa.programStudi;
 
-    await db
-      .update(users)
-      .set({
-        nama,
-        email: emailNormalized,
-      })
-      .where(eq(users.id, data.users.id));
+        if (identityChanged) {
+          return {
+            status: 409 as const,
+            body: {
+              message:
+                "Identitas mahasiswa yang tertaut ke SIMAT tidak dapat diubah. Hanya peminatan yang dapat diperbarui.",
+            },
+          };
+        }
+      }
 
-    await db
-      .update(mahasiswa)
-      .set({
-        nim: nimNormalized,
-        programStudi,
-        peminatan: peminatan ? peminatan : null,
-      })
-      .where(eq(mahasiswa.id, id));
+      const [existingEmail] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, emailNormalized))
+        .limit(1);
 
-    return res.status(200).json({
-      message: "Data mahasiswa berhasil diperbarui",
+      if (existingEmail && existingEmail.id !== data.users.id) {
+        return {
+          status: 409 as const,
+          body: { message: "Email sudah digunakan" },
+        };
+      }
+
+      const [existingNim] = await tx
+        .select({ id: mahasiswa.id })
+        .from(mahasiswa)
+        .where(eq(mahasiswa.nim, nimNormalized))
+        .limit(1);
+
+      if (existingNim && existingNim.id !== id) {
+        return {
+          status: 409 as const,
+          body: { message: "NIM sudah digunakan" },
+        };
+      }
+
+      await tx
+        .update(users)
+        .set({
+          nama,
+          email: emailNormalized,
+        })
+        .where(eq(users.id, data.users.id));
+
+      await tx
+        .update(mahasiswa)
+        .set({
+          nim: nimNormalized,
+          programStudi,
+          peminatan: peminatan ? peminatan : null,
+        })
+        .where(eq(mahasiswa.id, id));
+
+      return {
+        status: 200 as const,
+        body: { message: "Data mahasiswa berhasil diperbarui" },
+      };
     });
+
+    return res.status(result.status).json(result.body);
   } catch (error) {
     next(error);
   }

@@ -36,6 +36,20 @@
       "when": 1794453572212,
       "tag": "0004_classy_iron_lad",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1797826985936,
+      "tag": "0005_perpetual_zuras",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1797861867326,
+      "tag": "0006_old_the_executioner",
+      "breakpoints": true
     }
   ]
 }
