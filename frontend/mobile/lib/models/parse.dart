@@ -14,6 +14,17 @@ double jsonDouble(Object? value) {
 
 String jsonString(Object? value) => value?.toString() ?? '';
 
+bool jsonBool(Object? value, {bool fallback = false}) {
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  if (value is String) {
+    final normalized = value.trim().toLowerCase();
+    if (normalized == 'true' || normalized == '1') return true;
+    if (normalized == 'false' || normalized == '0') return false;
+  }
+  return fallback;
+}
+
 String? jsonNullableString(Object? value) {
   final text = value?.toString().trim();
   return (text == null || text.isEmpty) ? null : text;

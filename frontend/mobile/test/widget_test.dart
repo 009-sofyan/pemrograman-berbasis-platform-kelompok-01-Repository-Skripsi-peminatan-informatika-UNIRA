@@ -8,11 +8,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mobile/main.dart';
 import 'package:mobile/models/dashboard.dart';
+import 'package:mobile/models/mahasiswa.dart';
 import 'package:mobile/models/skripsi.dart';
 import 'package:mobile/pages/home_page.dart';
 import 'package:mobile/services/api_service.dart';
 import 'package:mobile/services/auth_service.dart';
 import 'package:mobile/services/pdf_service.dart';
+import 'package:mobile/widgets/dashboard_ui.dart';
 import 'package:mobile/widgets/peminatan_bar_chart.dart';
 
 void main() {
@@ -75,6 +77,82 @@ void main() {
       expect(skripsi.reviewerName, 'Kaprodi');
       expect(skripsi.nim, '2024000001');
       expect(skripsi.submittedAt, isNotNull);
+    });
+  });
+
+  group('MahasiswaData.fromJson', () {
+    test('membaca status penautan SIMAT boolean', () {
+      final tertaut = MahasiswaData.fromJson({
+        'id': 1,
+        'userId': 10,
+        'nama': 'Mahasiswa Tertaut',
+        'email': 'tertaut@example.test',
+        'nim': '24520017',
+        'programStudi': 'Informatika',
+        'peminatan': 'Business Intelligence',
+        'simatLinked': true,
+      });
+      final lokal = MahasiswaData.fromJson({
+        'id': 2,
+        'userId': 11,
+        'nama': 'Mahasiswa Lokal',
+        'email': 'lokal@example.test',
+        'nim': '24520018',
+        'programStudi': 'Informatika',
+        'peminatan': null,
+        'simatLinked': false,
+      });
+
+      expect(tertaut.simatLinked, isTrue);
+      expect(lokal.simatLinked, isFalse);
+    });
+
+    test('default false bila simatLinked tidak ada', () {
+      final data = MahasiswaData.fromJson({
+        'id': 3,
+        'userId': 12,
+        'nama': 'Mahasiswa Lama',
+        'email': 'lama@example.test',
+        'nim': '24520019',
+        'programStudi': 'Informatika',
+      });
+
+      expect(data.simatLinked, isFalse);
+    });
+
+    test('memisahkan identitas tampilan SIMAT dari data akun lokal', () {
+      final data = MahasiswaData.fromJson({
+        'id': 4,
+        'userId': 13,
+        'nama': 'Nama SIMAT Terverifikasi',
+        'email': 'simat@unira.ac.id',
+        'nim': '24520020',
+        'programStudi': 'Informatika',
+        'statusAkademik': 'aktif',
+        'peminatan': 'Business Intelligence',
+        'simatLinked': true,
+        'identitySource': 'simat',
+        'localNama': 'Nama Akun Lokal',
+        'localEmail': 'lokal@example.test',
+        'localNim': '24529999',
+        'localProgramStudi': 'Teknik Informatika',
+        'localAvatarUrl': '/uploads/avatars/lokal.png',
+        'avatarUrl': '/api/auth/simat/photo?t=tiket',
+        'avatarSource': 'simat',
+        'simatPhotoUrl': '/api/auth/simat/photo?t=tiket',
+      });
+
+      expect(data.nama, 'Nama SIMAT Terverifikasi');
+      expect(data.email, 'simat@unira.ac.id');
+      expect(data.nim, '24520020');
+      expect(data.programStudi, 'Informatika');
+      expect(data.localNama, 'Nama Akun Lokal');
+      expect(data.localEmail, 'lokal@example.test');
+      expect(data.localNim, '24529999');
+      expect(data.localProgramStudi, 'Teknik Informatika');
+      expect(data.avatarSource, 'simat');
+      expect(data.fotoUrl, '/api/auth/simat/photo?t=tiket');
+      expect(data.hasVerifiedSimatIdentity, isTrue);
     });
   });
 
@@ -643,6 +721,61 @@ void main() {
     expect(find.text('Distribusi per angkatan'), findsOneWidget);
     expect(find.text('2023'), findsWidgets);
     expect(find.text('2024'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('badge status SIMAT mengikuti mode dan sumber identitas', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              SimatLinkBadge(
+                linked: true,
+                identitySource: 'simat',
+                mode: 'http',
+              ),
+              SimatLinkBadge(
+                linked: true,
+                identitySource: 'simat',
+                mode: 'mock',
+              ),
+              SimatLinkBadge(linked: true, identitySource: 'simat'),
+              SimatLinkBadge(
+                linked: true,
+                identitySource: 'local',
+                mode: 'http',
+              ),
+              SimatLinkBadge(linked: false),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Terverifikasi SIMAT UNIRA'), findsOneWidget);
+    expect(find.byIcon(Icons.verified_outlined), findsOneWidget);
+    expect(find.text('Mode Simulasi'), findsOneWidget);
+    expect(find.text('Identitas SIMAT'), findsOneWidget);
+    expect(find.text('Tertaut SIMAT'), findsOneWidget);
+    expect(find.text('Akun Lokal'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ProfilAvatar menampilkan inisial saat foto tidak tersedia', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ProfilAvatar(nama: 'Siti Aminah'),
+        ),
+      ),
+    );
+
+    expect(find.text('S'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

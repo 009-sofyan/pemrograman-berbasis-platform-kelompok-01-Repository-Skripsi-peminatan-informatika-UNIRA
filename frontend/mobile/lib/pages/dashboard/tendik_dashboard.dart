@@ -2,15 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../../models/dashboard.dart';
 import '../../models/mahasiswa.dart';
-import '../../models/registration.dart';
+import '../../models/verification_queue.dart';
 import '../../services/api_service.dart';
 import '../../services/auth_service.dart';
 import '../../utils/dialog_keputusan.dart';
 import '../../utils/format.dart';
 import '../../widgets/dashboard_ui.dart';
+import '../antrean_verifikasi_page.dart';
 import '../daftar_skripsi_page.dart';
 import '../mahasiswa_list_page.dart';
-import '../registrasi_page.dart';
 
 class TendikDashboard extends StatefulWidget {
   const TendikDashboard({
@@ -28,16 +28,17 @@ class TendikDashboard extends StatefulWidget {
 
 class _TendikDashboardState extends State<TendikDashboard> {
   DashboardData? dashboard;
-  RegistrationPage? registrasi;
+  VerificationQueuePage? antrean;
   List<MahasiswaData> mahasiswa = [];
 
   bool memuatDashboard = true;
-  bool memuatRegistrasi = true;
+  bool memuatAntrean = true;
   bool memuatMahasiswa = true;
   String? errorDashboard;
-  String? errorRegistrasi;
+  String? errorAntrean;
   String? errorMahasiswa;
-  int? busyId;
+  String? busyUid;
+  String? simatMode;
 
   @override
   void initState() {
@@ -48,9 +49,26 @@ class _TendikDashboardState extends State<TendikDashboard> {
   Future<void> muatSemua() async {
     await Future.wait([
       muatDashboard(),
-      muatRegistrasi(),
+      muatAntrean(),
       muatMahasiswa(),
+      muatSimatMode(),
     ]);
+  }
+
+  Future<void> muatSimatMode() async {
+    try {
+      final config = await ApiService.getSimatConfig();
+      if (!mounted) return;
+      final mode = config['mode']?.toString();
+      if (mode != null && mode.isNotEmpty) {
+        setState(() {
+          simatMode = mode;
+        });
+      }
+    } catch (_) {
+      // Mode SIMAT hanya petunjuk label; kegagalan konfigurasi tidak boleh
+      // menggagalkan pemuatan dashboard.
+    }
   }
 
   Future<void> muatDashboard() async {
@@ -72,40 +90,41 @@ class _TendikDashboardState extends State<TendikDashboard> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        errorDashboard =
-            e is ApiException ? e.message : ApiService.pesanRamah(e);
+        errorDashboard = e is ApiException
+            ? e.message
+            : ApiService.pesanRamah(e);
         memuatDashboard = false;
       });
     }
   }
 
-  Future<void> muatRegistrasi() async {
+  Future<void> muatAntrean() async {
     final token = widget.auth.token;
     if (token == null) return;
     setState(() {
-      memuatRegistrasi = true;
-      errorRegistrasi = null;
+      memuatAntrean = true;
+      errorAntrean = null;
     });
     try {
-      final hasil = await ApiService.getRegistrations(
+      final hasil = await ApiService.getVerificationQueue(
         token: token,
+        kategori: 'SEMUA',
         status: 'PENDING_VERIFICATION',
         page: 1,
         limit: 3,
       );
       if (!mounted) return;
       setState(() {
-        registrasi = hasil;
-        memuatRegistrasi = false;
+        antrean = hasil;
+        memuatAntrean = false;
       });
     } on UnauthorizedException {
       await widget.auth.logout();
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        errorRegistrasi =
-            e is ApiException ? e.message : ApiService.pesanRamah(e);
-        memuatRegistrasi = false;
+        errorAntrean = e is ApiException ? e.message : ApiService.pesanRamah(e);
+        memuatAntrean = false;
       });
     }
   }
@@ -129,78 +148,100 @@ class _TendikDashboardState extends State<TendikDashboard> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        errorMahasiswa =
-            e is ApiException ? e.message : ApiService.pesanRamah(e);
+        errorMahasiswa = e is ApiException
+            ? e.message
+            : ApiService.pesanRamah(e);
         memuatMahasiswa = false;
       });
     }
   }
 
-  Future<void> bukaRegistrasi() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => const RegistrasiPage()),
-    );
-    if (mounted) await muatSemua();
-  }
-
-  Future<void> bukaMahasiswa() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => const MahasiswaListPage()),
-    );
-    if (mounted) await muatSemua();
-  }
-
-  Future<void> bukaDaftarSkripsi({String? status}) async {
+  Future<void> bukaAntrean({String kategori = 'SEMUA'}) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => DaftarSkripsiPage(initialStatus: status),
+        builder: (context) => AntreanVerifikasiPage(initialKategori: kategori),
       ),
     );
     if (mounted) await muatSemua();
   }
 
-  Future<void> setujui(RegistrationItem item) async {
-    if (busyId != null) return;
-    final hasil = await dialogSetujuiRegistrasi(context, item: item);
-    if (!hasil.confirmed || !mounted) return;
+  Future<void> setujuiAntrean(VerificationQueueItem item) async {
+    if (busyUid != null) return;
+    if (item.isLocal) {
+      final reg = item.registration;
+      if (reg == null) return;
+      final hasil = await dialogSetujuiRegistrasi(context, item: reg);
+      if (!hasil.confirmed || !mounted) return;
+      await _jalankanAntrean(
+        item,
+        () => ApiService.approveRegistration(
+          id: reg.id,
+          token: widget.auth.token!,
+          nim: hasil.nim,
+          programStudi: hasil.programStudi,
+        ),
+        'Pendaftaran ${reg.nama} disetujui.',
+      );
+      return;
+    }
 
-    await _jalankan(
-      item.id,
-      () => ApiService.approveRegistration(
-        id: item.id,
+    final link = item.link;
+    if (link == null || link.target == null) return;
+    final yakin = await dialogSetujuiTautanSimat(context, item: link);
+    if (!yakin || !mounted) return;
+    await _jalankanAntrean(
+      item,
+      () => ApiService.approveSimatLinkRequest(
+        id: link.id,
         token: widget.auth.token!,
-        nim: hasil.nim,
-        programStudi: hasil.programStudi,
       ),
-      'Pendaftaran ${item.nama} disetujui.',
+      link.isNewAccount
+          ? 'Akun ${link.simatNama} diaktifkan dan ditautkan ke SIMAT.'
+          : 'Identitas SIMAT ${link.simatNama} ditautkan.',
     );
   }
 
-  Future<void> tolak(RegistrationItem item) async {
-    if (busyId != null) return;
-    final hasil = await dialogTolakRegistrasi(context, item: item);
-    if (!hasil.confirmed || !mounted) return;
+  Future<void> tolakAntrean(VerificationQueueItem item) async {
+    if (busyUid != null) return;
+    if (item.isLocal) {
+      final reg = item.registration;
+      if (reg == null) return;
+      final hasil = await dialogTolakRegistrasi(context, item: reg);
+      if (!hasil.confirmed || !mounted) return;
+      await _jalankanAntrean(
+        item,
+        () => ApiService.rejectRegistration(
+          id: reg.id,
+          token: widget.auth.token!,
+          alasan: hasil.alasan,
+        ),
+        'Pendaftaran ${reg.nama} ditolak.',
+      );
+      return;
+    }
 
-    await _jalankan(
-      item.id,
-      () => ApiService.rejectRegistration(
-        id: item.id,
+    final link = item.link;
+    if (link == null) return;
+    final hasil = await dialogTolakTautanSimat(context, item: link);
+    if (!hasil.confirmed || !mounted) return;
+    await _jalankanAntrean(
+      item,
+      () => ApiService.rejectSimatLinkRequest(
+        id: link.id,
         token: widget.auth.token!,
         alasan: hasil.alasan,
       ),
-      'Pendaftaran ${item.nama} ditolak.',
+      'Permintaan penautan ${link.simatNama} ditolak.',
     );
   }
 
-  Future<void> _jalankan(
-    int id,
+  Future<void> _jalankanAntrean(
+    VerificationQueueItem item,
     Future<void> Function() aksi,
     String sukses,
   ) async {
-    setState(() => busyId = id);
+    setState(() => busyUid = item.uid);
     try {
       await aksi();
       if (!mounted) return;
@@ -221,20 +262,43 @@ class _TendikDashboardState extends State<TendikDashboard> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e is ApiException ? e.message : ApiService.pesanRamah(e)),
+          content: Text(
+            e is ApiException ? e.message : ApiService.pesanRamah(e),
+          ),
           backgroundColor: const Color(0xFFB34040),
         ),
       );
     } finally {
-      if (mounted) setState(() => busyId = null);
+      if (mounted) setState(() => busyUid = null);
     }
+  }
+
+  Future<void> bukaMahasiswa() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const MahasiswaListPage()),
+    );
+    if (mounted) await muatSemua();
+  }
+
+  Future<void> bukaDaftarSkripsi({String? status}) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => DaftarSkripsiPage(initialStatus: status),
+      ),
+    );
+    if (mounted) await muatSemua();
   }
 
   @override
   Widget build(BuildContext context) {
-    final pending = registrasi?.items ?? const <RegistrationItem>[];
-    final belumMemilih =
-        mahasiswa.where((item) => item.peminatan == null).length;
+    final pending = antrean?.items ?? const <VerificationQueueItem>[];
+    final belumMemilih = mahasiswa
+        .where((item) => item.peminatan == null)
+        .length;
+    final menungguSemua = antrean?.pendingOf('SEMUA') ?? 0;
+    final menungguSimat = antrean?.pendingOf('SIMAT') ?? 0;
 
     return RefreshIndicator(
       onRefresh: muatSemua,
@@ -258,14 +322,14 @@ class _TendikDashboardState extends State<TendikDashboard> {
               children: [
                 StatTile(
                   label: 'Menunggu verifikasi',
-                  value: '${registrasi?.countOf('PENDING_VERIFICATION') ?? 0}',
+                  value: '$menungguSemua',
                   icon: Icons.pending_actions_outlined,
                   accent: const Color(0xFFFBBF24),
-                  onTap: bukaRegistrasi,
+                  onTap: bukaAntrean,
                 ),
                 StatTile(
                   label: 'Mahasiswa aktif',
-                  value: '${registrasi?.countOf('ACTIVE') ?? 0}',
+                  value: '${antrean?.countOf('ACTIVE') ?? 0}',
                   icon: Icons.verified_user_outlined,
                   accent: const Color(0xFF4ADE80),
                   onTap: bukaMahasiswa,
@@ -276,6 +340,13 @@ class _TendikDashboardState extends State<TendikDashboard> {
                   icon: Icons.groups_outlined,
                   accent: warnaAccent,
                   onTap: bukaMahasiswa,
+                ),
+                StatTile(
+                  label: 'SIMAT menunggu',
+                  value: '$menungguSimat',
+                  icon: Icons.link_outlined,
+                  accent: const Color(0xFF60A5FA),
+                  onTap: () => bukaAntrean(kategori: 'SIMAT'),
                 ),
                 StatTile(
                   label: 'Total skripsi',
@@ -291,7 +362,7 @@ class _TendikDashboardState extends State<TendikDashboard> {
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: bukaRegistrasi,
+                  onPressed: bukaAntrean,
                   style: FilledButton.styleFrom(
                     backgroundColor: warnaPrimary,
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -313,18 +384,36 @@ class _TendikDashboardState extends State<TendikDashboard> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => bukaAntrean(kategori: 'SIMAT'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              icon: const Icon(Icons.link_outlined),
+              label: Text(
+                'Antrean SIMAT UNIRA'
+                '${menungguSimat > 0 ? ' ($menungguSimat menunggu)' : ''}',
+              ),
+            ),
+          ),
           const SizedBox(height: 24),
           SectionTitle(
-            title: 'Pendaftaran menunggu',
-            subtitle: 'Lengkapi NIM dan prodi sebelum akun diaktifkan.',
+            title: 'Antrean Verifikasi Mahasiswa',
+            subtitle:
+                'Registrasi lokal dan pengajuan penautan SIMAT UNIRA dalam '
+                'satu antrean tanpa duplikasi.',
             actionLabel: pending.isEmpty ? null : 'Lihat semua',
-            onAction: pending.isEmpty ? null : bukaRegistrasi,
+            onAction: pending.isEmpty ? null : bukaAntrean,
           ),
-          _daftarRegistrasi(pending),
+          _daftarAntrean(pending),
           const SizedBox(height: 24),
           SectionTitle(
             title: 'Data mahasiswa terbaru',
-            subtitle: 'Total ${mahasiswa.length} mahasiswa, '
+            subtitle:
+                'Total ${mahasiswa.length} mahasiswa, '
                 '$belumMemilih belum memilih peminatan.',
             actionLabel: mahasiswa.isEmpty ? null : 'Lihat semua',
             onAction: mahasiswa.isEmpty ? null : bukaMahasiswa,
@@ -344,28 +433,31 @@ class _TendikDashboardState extends State<TendikDashboard> {
     );
   }
 
-  Widget _daftarRegistrasi(List<RegistrationItem> pending) {
-    if (memuatRegistrasi) {
-      return const AppCard(child: LoadingState(label: 'Memuat pendaftaran...'));
+  Widget _daftarAntrean(List<VerificationQueueItem> pending) {
+    if (memuatAntrean) {
+      return const AppCard(child: LoadingState(label: 'Memuat antrean...'));
     }
-    if (errorRegistrasi != null) {
-      return ErrorState(message: errorRegistrasi!, onRetry: muatRegistrasi);
+    if (errorAntrean != null) {
+      return ErrorState(message: errorAntrean!, onRetry: muatAntrean);
     }
     if (pending.isEmpty) {
       return const EmptyState(
-        title: 'Tidak ada pendaftar menunggu',
-        message: 'Semua pendaftaran sudah diverifikasi.',
+        title: 'Antrean verifikasi kosong',
+        message: 'Registrasi lokal dan pengajuan penautan SIMAT akan muncul di sini.',
         icon: Icons.verified_user_outlined,
       );
     }
 
-    return Column(
-      children: pending.map((item) => _kartuRegistrasi(item)).toList(),
-    );
+    return Column(children: pending.map(_kartuAntrean).toList());
   }
 
-  Widget _kartuRegistrasi(RegistrationItem item) {
-    final busy = busyId == item.id;
+  Widget _kartuAntrean(VerificationQueueItem item) {
+    final busy = busyUid == item.uid;
+    final link = item.link;
+    final target = link?.target;
+    final warnaKategori = item.isSimat
+        ? const Color(0xFFC4B5FD)
+        : const Color(0xFF7DD3FC);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -389,7 +481,11 @@ class _TendikDashboardState extends State<TendikDashboard> {
                 ),
                 StatusBadge(
                   label: item.statusLabel,
-                  color: warnaStatusAkun(item.status),
+                  color: warnaStatusAkun(
+                    item.isSimat && item.status == 'ACTIVE'
+                        ? 'ACTIVE'
+                        : item.status,
+                  ),
                 ),
               ],
             ),
@@ -398,18 +494,56 @@ class _TendikDashboardState extends State<TendikDashboard> {
               item.email,
               style: const TextStyle(color: warnaMuted, fontSize: 12),
             ),
-            const SizedBox(height: 8),
-            Text(
-              'NIM klaim: ${item.nimClaim ?? '-'} • '
-              '${item.programStudiClaim ?? 'Prodi belum diisi'}',
-              style: const TextStyle(color: warnaMuted, fontSize: 11),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                StatusBadge(label: item.kategoriLabel, color: warnaKategori),
+                if (item.isLocal) ...[
+                  StatusBadge(
+                    label: 'NIM: ${item.registration?.nimClaim ?? '-'}',
+                    color: warnaMuted,
+                  ),
+                  StatusBadge(
+                    label:
+                        item.registration?.programStudiClaim ??
+                        'Prodi belum diisi',
+                    color: warnaMuted,
+                  ),
+                ] else if (link != null) ...[
+                  StatusBadge(
+                    label: link.isNewAccount ? 'Akun baru' : 'Akun lama',
+                    color: link.isNewAccount
+                        ? const Color(0xFF60A5FA)
+                        : warnaAccent,
+                  ),
+                  StatusBadge(
+                    label: 'SIMAT: ${link.providerUserId}',
+                    color: warnaMuted,
+                  ),
+                ],
+              ],
             ),
+            if (item.isSimat && link != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                target == null
+                    ? 'Belum ada akun Repository tujuan'
+                    : 'Tujuan: ${target.nama} (${target.email}) · '
+                          '${target.roleLabel} · '
+                          '${target.nim ?? target.claimNim ?? "Tanpa NIM"}',
+                style: const TextStyle(color: warnaMuted, fontSize: 11),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: busy ? null : () => setujui(item),
+                    onPressed: busy || (item.isSimat && target == null)
+                        ? null
+                        : () => setujuiAntrean(item),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF2E9E6B),
                     ),
@@ -423,13 +557,17 @@ class _TendikDashboardState extends State<TendikDashboard> {
                             ),
                           )
                         : const Icon(Icons.check_circle_outline, size: 18),
-                    label: const Text('Setujui'),
+                    label: Text(
+                      item.isSimat && (link?.isNewAccount ?? false)
+                          ? 'Aktifkan & tautkan'
+                          : 'Setujui',
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: busy ? null : () => tolak(item),
+                    onPressed: busy ? null : () => tolakAntrean(item),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFFF87171),
                       side: const BorderSide(color: Color(0xFF6B3340)),
@@ -466,8 +604,8 @@ class _TendikDashboardState extends State<TendikDashboard> {
         final warna = item.peminatan == 'Smart Agriculture'
             ? warnaSa
             : item.peminatan == 'Business Intelligence'
-                ? warnaAccent
-                : const Color(0xFFFBBF24);
+            ? warnaAccent
+            : const Color(0xFFFBBF24);
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -476,13 +614,11 @@ class _TendikDashboardState extends State<TendikDashboard> {
             padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                CircleAvatar(
+                ProfilAvatar(
+                  nama: item.nama,
+                  fotoUrl: item.fotoUrl,
                   radius: 19,
-                  backgroundColor: warna.withValues(alpha: 0.18),
-                  child: Text(
-                    item.nama.isEmpty ? '?' : item.nama[0].toUpperCase(),
-                    style: TextStyle(color: warna, fontWeight: FontWeight.bold),
-                  ),
+                  accent: warna,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -501,11 +637,21 @@ class _TendikDashboardState extends State<TendikDashboard> {
                       ),
                       const SizedBox(height: 2),
                       Text(
+                        item.email,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: warnaMuted, fontSize: 11),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
                         '${item.nim} • ${item.programStudi}',
-                        style: const TextStyle(
-                          color: warnaMuted,
-                          fontSize: 11,
-                        ),
+                        style: const TextStyle(color: warnaMuted, fontSize: 11),
+                      ),
+                      const SizedBox(height: 6),
+                      SimatLinkBadge(
+                        linked: item.simatLinked,
+                        identitySource: item.identitySource,
+                        mode: simatMode,
                       ),
                     ],
                   ),

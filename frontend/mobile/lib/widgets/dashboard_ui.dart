@@ -280,10 +280,16 @@ class StatTile extends StatelessWidget {
 }
 
 class StatusBadge extends StatelessWidget {
-  const StatusBadge({super.key, required this.label, required this.color});
+  const StatusBadge({
+    super.key,
+    required this.label,
+    required this.color,
+    this.icon,
+  });
 
   final String label;
   final Color color;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -293,13 +299,129 @@ class StatusBadge extends StatelessWidget {
         color: color.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(20),
       ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, color: color, size: 13),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SimatLinkBadge extends StatelessWidget {
+  const SimatLinkBadge({
+    super.key,
+    required this.linked,
+    this.identitySource = 'local',
+    this.mode,
+  });
+
+  final bool linked;
+
+  /// `simat` bila identitas tampilan berasal dari snapshot SIMAT yang sah.
+  final String identitySource;
+
+  /// Mode koneksi SIMAT dari konfigurasi backend (`mock` atau `http`).
+  final String? mode;
+
+  @override
+  Widget build(BuildContext context) {
+    if (linked) {
+      // Mode mock tidak boleh memakai label terverifikasi resmi.
+      if (mode == 'mock') {
+        return const StatusBadge(
+          label: 'Mode Simulasi',
+          icon: Icons.science_outlined,
+          color: Color(0xFFFBBF24),
+        );
+      }
+      if (identitySource == 'simat') {
+        if (mode == 'http') {
+          return const StatusBadge(
+            label: 'Terverifikasi SIMAT UNIRA',
+            icon: Icons.verified_outlined,
+            color: Color(0xFFF5C518),
+          );
+        }
+        return const StatusBadge(
+          label: 'Identitas SIMAT',
+          icon: Icons.verified_user_outlined,
+          color: Color(0xFF94A3B8),
+        );
+      }
+      return const StatusBadge(
+        label: 'Tertaut SIMAT',
+        icon: Icons.link,
+        color: Color(0xFF60A5FA),
+      );
+    }
+    return const StatusBadge(label: 'Akun Lokal', color: warnaMuted);
+  }
+}
+
+class ProfilAvatar extends StatelessWidget {
+  const ProfilAvatar({
+    super.key,
+    required this.nama,
+    this.fotoUrl,
+    this.radius = 22,
+    this.accent = warnaAccent,
+  });
+
+  final String nama;
+  final String? fotoUrl;
+  final double radius;
+  final Color accent;
+
+  Widget _fallback() {
+    return Container(
+      width: radius * 2,
+      height: radius * 2,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.18),
+        shape: BoxShape.circle,
+      ),
       child: Text(
-        label,
+        inisialDari(nama),
         style: TextStyle(
-          color: color,
-          fontSize: 11,
+          color: accent,
           fontWeight: FontWeight.bold,
+          fontSize: radius * 0.65,
         ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = ApiService.assetUrl(fotoUrl);
+
+    if (url.isEmpty) return _fallback();
+
+    return ClipOval(
+      child: Image.network(
+        url,
+        width: radius * 2,
+        height: radius * 2,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _fallback(),
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+          return _fallback();
+        },
       ),
     );
   }

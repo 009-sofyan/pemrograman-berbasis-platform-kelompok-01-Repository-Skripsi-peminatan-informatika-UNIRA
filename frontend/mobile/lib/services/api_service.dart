@@ -10,6 +10,8 @@ import '../models/mahasiswa.dart';
 import '../models/parse.dart';
 import '../models/peminatan.dart';
 import '../models/registration.dart';
+import '../models/simat_link.dart';
+import '../models/verification_queue.dart';
 import '../models/simat_login.dart';
 import '../models/skripsi.dart';
 
@@ -745,6 +747,31 @@ class ApiService {
     );
   }
 
+  static Future<VerificationQueuePage> getVerificationQueue({
+    required String token,
+    String? kategori,
+    String? status,
+    String? q,
+    int page = 1,
+    int limit = 20,
+    http.Client? client,
+  }) async {
+    final query = <String, String>{
+      if (kategori != null && kategori.isNotEmpty) 'kategori': kategori,
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+      'page': page.toString(),
+      'limit': limit.toString(),
+    };
+    final body = await _request(
+      '/tendik/antrean-verifikasi',
+      token: token,
+      query: query,
+      client: client,
+    );
+    return VerificationQueuePage.fromJson(body);
+  }
+
   static Future<RegistrationPage> getRegistrations({
     required String token,
     String? status,
@@ -792,6 +819,58 @@ class ApiService {
   }) async {
     await _request(
       '/tendik/registrasi/$id/tolak',
+      method: 'POST',
+      token: token,
+      jsonBody: {'alasan': alasan.trim()},
+      client: client,
+    );
+  }
+
+  static Future<SimatLinkPage> getSimatLinkRequests({
+    required String token,
+    String? status,
+    String? q,
+    int page = 1,
+    int limit = 20,
+    http.Client? client,
+  }) async {
+    final query = <String, String>{
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+      'page': page.toString(),
+      'limit': limit.toString(),
+    };
+    final body = await _request(
+      '/tendik/tautan-simat',
+      token: token,
+      query: query,
+      client: client,
+    );
+    return SimatLinkPage.fromJson(body);
+  }
+
+  static Future<void> approveSimatLinkRequest({
+    required int id,
+    required String token,
+    http.Client? client,
+  }) async {
+    await _request(
+      '/tendik/tautan-simat/$id/setujui',
+      method: 'POST',
+      token: token,
+      jsonBody: const {},
+      client: client,
+    );
+  }
+
+  static Future<void> rejectSimatLinkRequest({
+    required int id,
+    required String token,
+    required String alasan,
+    http.Client? client,
+  }) async {
+    await _request(
+      '/tendik/tautan-simat/$id/tolak',
       method: 'POST',
       token: token,
       jsonBody: {'alasan': alasan.trim()},

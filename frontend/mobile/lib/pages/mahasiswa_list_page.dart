@@ -40,6 +40,7 @@ class _MahasiswaListPageState extends State<MahasiswaListPage>
   static const pageSize = 10;
   int halamanMahasiswa = 1;
   int halamanDokumen = 1;
+  String? simatMode;
 
   @override
   void initState() {
@@ -67,7 +68,23 @@ class _MahasiswaListPageState extends State<MahasiswaListPage>
   }
 
   Future<void> muat() async {
-    await Future.wait([muatMahasiswa(), muatDokumen()]);
+    await Future.wait([muatMahasiswa(), muatDokumen(), muatSimatMode()]);
+  }
+
+  Future<void> muatSimatMode() async {
+    try {
+      final config = await ApiService.getSimatConfig();
+      if (!mounted) return;
+      final mode = config['mode']?.toString();
+      if (mode != null && mode.isNotEmpty) {
+        setState(() {
+          simatMode = mode;
+        });
+      }
+    } catch (_) {
+      // Mode SIMAT hanya petunjuk label; kegagalan konfigurasi tidak boleh
+      // menggagalkan pemuatan data mahasiswa.
+    }
   }
 
   Future<void> muatMahasiswa() async {
@@ -275,7 +292,11 @@ class _MahasiswaListPageState extends State<MahasiswaListPage>
       return item.nama.toLowerCase().contains(kata) ||
           item.nim.toLowerCase().contains(kata) ||
           item.email.toLowerCase().contains(kata) ||
-          item.programStudi.toLowerCase().contains(kata);
+          item.programStudi.toLowerCase().contains(kata) ||
+          item.localNama.toLowerCase().contains(kata) ||
+          item.localNim.toLowerCase().contains(kata) ||
+          item.localEmail.toLowerCase().contains(kata) ||
+          item.localProgramStudi.toLowerCase().contains(kata);
     }).toList();
   }
 
@@ -909,13 +930,11 @@ class _MahasiswaListPageState extends State<MahasiswaListPage>
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CircleAvatar(
+            ProfilAvatar(
+              nama: item.nama,
+              fotoUrl: item.fotoUrl,
               radius: 22,
-              backgroundColor: warna.withValues(alpha: 0.18),
-              child: Text(
-                item.nama.isEmpty ? '?' : item.nama[0].toUpperCase(),
-                style: TextStyle(color: warna, fontWeight: FontWeight.bold),
-              ),
+              accent: warna,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -945,7 +964,18 @@ class _MahasiswaListPageState extends State<MahasiswaListPage>
                     style: const TextStyle(color: warnaMuted, fontSize: 11),
                   ),
                   const SizedBox(height: 7),
-                  StatusBadge(label: item.peminatanLabel, color: warna),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      StatusBadge(label: item.peminatanLabel, color: warna),
+                      SimatLinkBadge(
+                        linked: item.simatLinked,
+                        identitySource: item.identitySource,
+                        mode: simatMode,
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -982,16 +1012,43 @@ class _MahasiswaListPageState extends State<MahasiswaListPage>
                 ),
               ),
               const SizedBox(height: 18),
-              Text(
-                item.nama,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  ProfilAvatar(
+                    nama: item.nama,
+                    fotoUrl: item.fotoUrl,
+                    radius: 28,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.nama,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          item.email,
+                          style: const TextStyle(color: warnaMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 4),
-              Text(item.email, style: const TextStyle(color: warnaMuted)),
+              const SizedBox(height: 10),
+              SimatLinkBadge(
+                linked: item.simatLinked,
+                identitySource: item.identitySource,
+                mode: simatMode,
+              ),
               const SizedBox(height: 18),
               InfoRow(
                 icon: Icons.badge_outlined,
@@ -1164,11 +1221,11 @@ class _FormMahasiswaSheetState extends State<_FormMahasiswaSheet> {
   void initState() {
     super.initState();
     final item = widget.item;
-    _nama = TextEditingController(text: item?.nama ?? '');
-    _email = TextEditingController(text: item?.email ?? '');
-    _nim = TextEditingController(text: item?.nim ?? '');
+    _nama = TextEditingController(text: item?.localNama ?? '');
+    _email = TextEditingController(text: item?.localEmail ?? '');
+    _nim = TextEditingController(text: item?.localNim ?? '');
     _programStudi = TextEditingController(
-      text: item?.programStudi ?? 'Informatika',
+      text: item?.localProgramStudi ?? 'Informatika',
     );
     _peminatan = item?.peminatan;
   }
@@ -1325,10 +1382,32 @@ class _FormMahasiswaSheetState extends State<_FormMahasiswaSheet> {
               ),
             ],
             const SizedBox(height: 16),
+            if (_edit && widget.item!.hasVerifiedSimatIdentity) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF171A30),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: warnaBorder),
+                ),
+                child: const Text(
+                  'Nama, email, NIM, dan program studi SIMAT yang terverifikasi '
+                  'ditampilkan di daftar. Formulir ini mengubah data akun lokal '
+                  'untuk login dan administrasi tanpa menimpa identitas SIMAT.',
+                  style: TextStyle(
+                    color: warnaMuted,
+                    fontSize: 11,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_edit)
               _field(
                 controller: _nama,
-                label: 'Nama lengkap',
+                label: 'Nama lengkap (akun lokal)',
                 icon: Icons.person_outline,
                 maxLength: 100,
               ),
