@@ -1,7 +1,9 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import express from "express";
 import request from "supertest";
 import jwt from "jsonwebtoken";
@@ -187,6 +189,41 @@ test("schema menolak input tidak valid dan properti tambahan", () => {
     assert.equal(emptyBodySchema.safeParse(undefined).success, true);
     assert.equal(emptyBodySchema.safeParse({}).success, true);
     assert.equal(emptyBodySchema.safeParse({ extra: true }).success, false);
+});
+
+test("guard database menolak NODE_ENV=test dengan DB_NAME non-test", () => {
+    const backendRoot = path.resolve(__dirname, "..");
+    const tsxCli = path.join(
+        backendRoot,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs"
+    );
+    const result = spawnSync(
+        process.execPath,
+        [
+            tsxCli,
+            "-e",
+            "import('./src/db/index.js').catch((error) => { console.error(error.message); process.exit(7); });",
+        ],
+        {
+            cwd: backendRoot,
+            env: {
+                ...process.env,
+                NODE_ENV: "test",
+                DB_NAME: "repository_skripsi_ftUnira",
+            },
+            encoding: "utf8",
+            timeout: 20000,
+        }
+    );
+
+    assert.equal(result.status, 7);
+    assert.match(
+        `${result.stdout}\n${result.stderr}`,
+        /repository_skripsi_ftunira_test/
+    );
 });
 
 test("startup gagal jika JWT_SECRET kosong atau JWT_EXPIRES_IN tidak valid", async () => {
@@ -493,21 +530,64 @@ test("download PDF publik tidak memerlukan token, route file internal tetap 401"
     );
     assert.equal(internalAnonymous.status, 401);
 
-    const [files] = await pool.query(
-        "SELECT id FROM skripsi WHERE status = 'disetujui' AND file_url IS NOT NULL LIMIT 1"
+    const [mahasiswaRows] = await pool.query(
+        mahasiswaId !== null
+            ? "SELECT id FROM mahasiswa WHERE id = ? LIMIT 1"
+            : "SELECT id FROM mahasiswa ORDER BY id LIMIT 1",
+        mahasiswaId !== null ? [mahasiswaId] : []
     );
-    const file = (files as unknown as { id: number }[])[0];
+    const fixtureMahasiswa = (
+        mahasiswaRows as unknown as { id: number }[]
+    )[0];
 
-    if (!file) {
-        t.skip("Tidak ada skripsi disetujui dengan file PDF");
+    if (!fixtureMahasiswa) {
+        t.skip("Tidak ada data mahasiswa untuk fixture PDF");
         return;
     }
 
-    const res = await request(app).get(`/api/skripsi/${file.id}/download`);
+    // Fixture PDF dummy dibuat sendiri di folder upload test, bukan memakai
+    // dokumen mahasiswa asli.
+    const fixtureFileName = `security-fixture-${crypto
+        .randomBytes(6)
+        .toString("hex")}.pdf`;
+    const fixturePath = path.join(uploadDir, fixtureFileName);
+    const fixtureFileUrl = `/uploads/skripsi/${fixtureFileName}`;
 
-    assert.equal(res.status, 200);
-    assert.match(String(res.headers["content-type"]), /application\/pdf/);
-    assert.equal(res.headers["x-content-type-options"], "nosniff");
+    fs.writeFileSync(fixturePath, Buffer.from("%PDF-1.4\n%%EOF\n"));
+    let fixtureId: number | null = null;
+
+    try {
+        const [inserted] = (await pool.query(
+            "INSERT INTO skripsi (mahasiswa_id, judul, tahun, file_url, status) VALUES (?, ?, ?, ?, 'disetujui')",
+            [
+                fixtureMahasiswa.id,
+                "Fixture PDF Dummy Pengujian Keamanan",
+                2026,
+                fixtureFileUrl,
+            ]
+        )) as unknown as [{ insertId: number }, unknown];
+        fixtureId = inserted.insertId;
+
+        const res = await request(app).get(
+            `/api/skripsi/${fixtureId}/download`
+        );
+
+        assert.equal(res.status, 200);
+        assert.match(
+            String(res.headers["content-type"]),
+            /application\/pdf/
+        );
+        assert.equal(res.headers["x-content-type-options"], "nosniff");
+    } finally {
+        if (fixtureId !== null) {
+            await pool.query("DELETE FROM skripsi WHERE id = ?", [
+                fixtureId,
+            ]);
+        }
+        if (fs.existsSync(fixturePath)) {
+            fs.unlinkSync(fixturePath);
+        }
+    }
 });
 
 test("upload ditolak untuk skripsi yang tidak berstatus draft/ditolak", async (t) => {

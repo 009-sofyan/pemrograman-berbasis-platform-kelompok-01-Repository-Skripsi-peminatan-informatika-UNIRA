@@ -225,15 +225,24 @@ before(async () => {
     "Business Intelligence",
     localAvatar
   );
-  await createMahasiswa(
+  const simatUserId = await createMahasiswa(
     simatNim,
     simatAccountEmail,
     "Smart Agriculture",
     null
   );
-  await createMahasiswa(photoNim, photoAccountEmail, null, null);
-  await createTendik();
+  const photoUserId = await createMahasiswa(photoNim, photoAccountEmail, null, null);
+  const tendikId = await createTendik();
   await createKaprodi();
+
+  // Tautan SIMAT dianggap sudah disetujui Tendik sebelumnya. Pengujian alur
+  // persetujuan penautan ada di simat-link.test.ts.
+  await pool.query(
+    `INSERT INTO user_auth_providers
+       (user_id, provider, provider_user_id, linked_at, last_verified_at, verified_by)
+     VALUES (?, 'simat', ?, NOW(), NOW(), ?), (?, 'simat', ?, NOW(), NOW(), ?)`,
+    [simatUserId, simatNim, tendikId, photoUserId, photoNim, tendikId]
+  );
 });
 
 after(async () => {
@@ -242,6 +251,10 @@ after(async () => {
       const nimPlaceholders = allNims.map(() => "?").join(",");
       const emailPlaceholders = allEmails.map(() => "?").join(",");
 
+      await pool.query(
+        `DELETE FROM user_auth_providers WHERE provider_user_id IN (${nimPlaceholders})`,
+        allNims
+      );
       await pool.query(
         `DELETE FROM mahasiswa WHERE nim IN (${nimPlaceholders})`,
         allNims

@@ -39,6 +39,8 @@ let server: http.Server;
 let client: InstanceType<HttpSimatClientCtor>;
 let SimatErrorClass: SimatErrorCtor;
 let baseUrl: string;
+let streamingFinished = false;
+let streamingAborted = false;
 
 function tokenBody(): unknown {
   return {
@@ -162,6 +164,33 @@ before(async () => {
           return;
         }
 
+        if (username === "streaming-oversized") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          let chunks = 0;
+          const timer = setInterval(() => {
+            if (res.destroyed) {
+              clearInterval(timer);
+              return;
+            }
+            res.write(
+              '{"data":{"attributes":{"access":"' +
+                "x".repeat(64 * 1024) +
+                '"}}'
+            );
+            chunks += 1;
+            if (chunks >= 64) {
+              clearInterval(timer);
+              streamingFinished = true;
+              res.end();
+            }
+          }, 5);
+          res.on("close", () => {
+            clearInterval(timer);
+            if (!streamingFinished) streamingAborted = true;
+          });
+          return;
+        }
+
         if (
           username === NIM &&
           params.get("password") === PASSWORD &&
@@ -198,6 +227,16 @@ before(async () => {
             JSON.stringify({
               errors: [{ status: "403", title: "Forbidden", detail: "forbidden" }],
             })
+          );
+          return;
+        }
+
+        if (authorization === "Bearer oversized-error-profile") {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              errors: [{ status: "403", title: "Forbidden" }],
+            }) + " ".repeat(64 * 1024)
           );
           return;
         }
@@ -423,6 +462,41 @@ test("respons yang terlalu besar ditolak sebagai malformed", async () => {
       assert.equal(simatError.kind, "malformed");
       assert.equal(simatError.statusCode, 502);
       assert.match(simatError.publicMessage, /terlalu besar/i);
+      return true;
+    }
+  );
+});
+
+test("respons streaming yang melebihi batas dibatalkan dan ditolak sebagai malformed", async () => {
+  streamingFinished = false;
+  streamingAborted = false;
+
+  await assert.rejects(
+    () => client.requestToken("streaming-oversized", PASSWORD),
+    (error: unknown) => {
+      const simatError = asSimatError(error);
+      assert.equal(simatError.kind, "malformed");
+      assert.equal(simatError.statusCode, 502);
+      assert.match(simatError.publicMessage, /terlalu besar/i);
+      return true;
+    }
+  );
+
+  // Beri kesempatan event close sisi server diproses.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(streamingFinished, false);
+  assert.equal(streamingAborted, true);
+});
+
+test("body error besar tetap diklasifikasi tanpa dihabiskan seluruhnya", async () => {
+  await assert.rejects(
+    () => client.fetchProfile("oversized-error-profile"),
+    (error: unknown) => {
+      const simatError = asSimatError(error);
+      assert.equal(simatError.kind, "forbidden");
+      assert.equal(simatError.statusCode, 403);
+      assert.match(String(simatError.diagnostic), /origin=api/);
+      assert.match(String(simatError.diagnostic), /api_title=Forbidden/);
       return true;
     }
   );

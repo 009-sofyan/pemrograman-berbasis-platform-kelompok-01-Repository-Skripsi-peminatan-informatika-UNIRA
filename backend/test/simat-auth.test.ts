@@ -2,7 +2,6 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import request from "supertest";
-import jwt from "jsonwebtoken";
 import bcrypt from "bcrypt";
 import type express from "express";
 
@@ -323,6 +322,14 @@ after(async () => {
       const emailPlaceholders = allEmails.map(() => "?").join(",");
 
       await pool.query(
+        `DELETE FROM simat_link_requests WHERE provider_user_id IN (${placeholders})`,
+        allNims
+      );
+      await pool.query(
+        `DELETE FROM user_auth_providers WHERE provider_user_id IN (${placeholders})`,
+        allNims
+      );
+      await pool.query(
         `DELETE FROM mahasiswa WHERE nim IN (${placeholders})`,
         allNims
       );
@@ -444,37 +451,61 @@ test("token diperoleh tetapi profil gagal tidak menerbitkan sesi Repository", as
   assert.equal(await findMahasiswaByNim(profileBlockedNim), null);
 });
 
-test("mahasiswa aktif lama dihubungkan berdasarkan NIM, bukan email", async () => {
+test("mahasiswa aktif lama tidak ditautkan otomatis; dibuat permintaan penautan Tendik", async () => {
   fake.reset();
   fake.set(activeNim, SIMAT_PASSWORD, { email: activeSimatEmail });
 
   const res = await simatLogin(activeNim, SIMAT_PASSWORD);
 
-  assert.equal(res.status, 200);
-  assert.ok(res.body.token);
-  assert.equal(res.body.user.role, "mahasiswa");
-  // Email tampilan berasal dari SIMAT; email akun Repository tetap tersedia
-  // terpisah sebagai accountEmail untuk keperluan login lokal.
-  assert.equal(res.body.user.email, activeSimatEmail);
-  assert.equal(res.body.user.accountEmail, activeLocalEmail);
-  assert.equal(res.body.user.nim, activeNim);
-  assert.equal(res.body.user.programStudi, "Informatika");
-  assert.equal(res.body.user.statusAkademik, "aktif");
-  assert.equal(res.body.user.angkatan, `20${activeNim.slice(0, 2)}`);
-  assert.equal(res.body.user.authProvider, "simat");
-  assert.equal(res.body.user.simatVerified, true);
-  assert.equal(res.body.user.identityLocked, true);
+  assert.equal(res.status, 202);
+  assert.equal(res.body.pending, true);
+  assert.equal(res.body.token, undefined);
+  assert.match(String(res.body.message), /penautan akun/i);
+  assert.match(String(res.body.message), /Tendik/i);
+
+  const [activeUserRows] = await pool.query(
+    "SELECT id FROM users WHERE email = ? LIMIT 1",
+    [activeLocalEmail]
+  );
+  const activeUserId = Number(
+    (activeUserRows as { id: number }[])[0]?.id ?? 0
+  );
+  assert.ok(activeUserId > 0);
+
+  const [requestRows] = await pool.query(
+    `SELECT target_user_id, provider, provider_user_id, status, is_new_account
+     FROM simat_link_requests
+     WHERE provider = 'simat' AND provider_user_id = ?
+     LIMIT 1`,
+    [activeNim]
+  );
+  const linkRequest = (
+    requestRows as {
+      target_user_id: number | null;
+      provider: string;
+      provider_user_id: string;
+      status: string;
+      is_new_account: number | boolean;
+    }[]
+  )[0];
+
+  assert.ok(linkRequest);
+  assert.equal(linkRequest.target_user_id, activeUserId);
+  assert.equal(linkRequest.provider, "simat");
+  assert.equal(linkRequest.provider_user_id, activeNim);
+  assert.equal(linkRequest.status, "PENDING");
+  assert.equal(Boolean(linkRequest.is_new_account), false);
+
+  const [providerRows] = await pool.query(
+    `SELECT id FROM user_auth_providers
+     WHERE provider = 'simat' AND provider_user_id = ?
+     LIMIT 1`,
+    [activeNim]
+  );
+  assert.equal((providerRows as unknown[]).length, 0);
   assert.equal(JSON.stringify(res.body).includes("fake-access:"), false);
 
-  const decoded = jwt.verify(
-    res.body.token,
-    process.env.JWT_SECRET as string
-  ) as { id: number; role: string; email: string };
-
-  assert.equal(decoded.role, "mahasiswa");
-  assert.equal(decoded.email, activeLocalEmail);
-
-  // Login lokal tetap berfungsi setelah akun dihubungkan.
+  // Login lokal tetap berfungsi selama permintaan penautan menunggu Tendik.
   const local = await request(app).post("/api/auth/login").send({
     email: activeLocalEmail,
     password: localPassword,
