@@ -1,11 +1,12 @@
 # Integrasi Login SIMAT
 
-Status: **Stage 1 (backend + web) selesai dan teruji. Mode HTTP asli kini
-diaktifkan hanya pada lingkungan pengujian terpisah (`backend/.env.web-test`)
-untuk menguji kredensial SIMAT asli. Endpoint profil masih 403 sehingga sesi
-Repository belum dapat diterbitkan.** Aktivasi pada database utama tetap
-menunggu izin tertulis dan penyelesaian akses profil dari pengelola SIMAT
-UNIRA.
+Status: **Penautan identitas SIMAT persisten + alur permintaan/persetujuan
+Tendik sudah diimplementasikan dan diuji pada database uji
+(`repository_skripsi_ftunira_test`). Mode HTTP asli hanya diaktifkan pada
+lingkungan pengujian terpisah (`backend/.env.web-test`). Endpoint profil masih
+403 sehingga sesi Repository belum dapat diterbitkan.** Aktivasi dan migrasi
+database utama tetap menunggu izin tertulis, penyelesaian akses profil dari
+pengelola SIMAT UNIRA, dan eksekusi manual oleh operator.
 
 ## 1. Cakupan yang sudah diimplementasikan
 
@@ -35,13 +36,54 @@ UNIRA.
   `Identitas pengguna tidak dapat diverifikasi melalui UNIRA.`
 - Respons 403 dari SIMAT menghentikan autentikasi dan dilaporkan sebagai
   penolakan akses; tidak ada upaya melewati pembatasan.
-- Pencocokan akun Repository memakai data `mahasiswa.nim` sebagai bukti
-  kepemilikan, dengan kredensial SIMAT yang mengautentikasi NIM tersebut.
-  Email saja atau klaim NIM saja **tidak** dipakai untuk auto-linking; konflik
-  (email SIMAT milik akun lain, klaim bentrok) masuk peninjauan Tendik.
+- Login SIMAT **hanya** mengotorisasi akun yang sudah memiliki tautan
+  persisten di `user_auth_providers` (`provider = 'simat'`,
+  `provider_user_id = NIM`). Kecocokan `mahasiswa.nim` atau `users.email`
+  **tidak pernah** menautkan atau membuat sesi secara otomatis. Akun yang sudah
+  tertaut juga wajib memiliki `mahasiswa.nim` yang sama dengan NIM SIMAT; bila
+  berbeda, login ditolak **HTTP 403** untuk peninjauan Tendik tanpa menerbitkan
+  sesi.
+- Deduplikasi permintaan penautan bersifat transaksional: satu akun hanya
+  memiliki satu permintaan `PENDING` aktif. Bila akun yang sama login dengan
+  identitas SIMAT lain saat masih ada `PENDING`, permintaan baru tidak dibuat
+  dan login diarahkan ke peninjauan Tendik. Pemilihan permintaan `PENDING`
+  untuk persetujuan registrasi memakai baris terbaru secara deterministik
+  (`ORDER BY id DESC`).
+- Persetujuan registrasi akun SIMAT selalu memakai `simat_program_studi` dari
+  snapshot permintaan SIMAT sebagai `program_studi` mahasiswa dan
+  `claim_program_studi`; isian `programStudi` pada body pengajuan Tendik tidak
+  dapat menimpa snapshot resmi tersebut.
+- Bila belum ada tautan, login SIMAT membuat/memakai ulang baris
+  `simat_link_requests` berstatus `PENDING` dan mengembalikan **HTTP 202**
+  untuk akun baru atau **HTTP 403** untuk akun lama/konflik sampai Tendik
+  memutuskan. Konflik (email SIMAT milik akun lain, NIM sudah diklaim akun
+  lain, role/status tidak sesuai, permintaan ditolak) tetap dicatat sebagai
+  permintaan agar terlihat Tendik; endpoint persetujuan menolak konflik secara
+  transaksional.
 - Akun baru dari SIMAT dibuat `PENDING_VERIFICATION` tanpa sesi akses dan tanpa
-  baris `mahasiswa`. Baris `mahasiswa` tetap dibuat oleh alur persetujuan Tendik
-  yang sudah ada; role/status tidak diubah otomatis.
+  baris `mahasiswa`, memakai password acak (hash bcrypt) yang tidak diketahui.
+  Persetujuan Tendik (lewat antrean penautan SIMAT atau antrean registrasi yang
+  mewajibkan NIM cocok) mengaktifkan akun, membuat baris `mahasiswa`, dan
+  menautkan provider secara transaksional.
+- Penolakan memperbarui permintaan menjadi `REJECTED` beserta alasan, peninjau,
+  dan waktu. Akun lama yang aktif tetap `ACTIVE` dan tetap dapat login lokal;
+  akun baru yang terkait ikut menjadi `REJECTED`.
+- Endpoint Tendik khusus role `tendik`:
+  - `GET /api/tendik/tautan-simat` - filter `status`/`q`, paginasi, dan
+    `counts` per status.
+  - `POST /api/tendik/tautan-simat/:id/setujui` - validasi role mahasiswa,
+    status, NIM, email, dan keunikan provider lalu membuat tautan.
+  - `POST /api/tendik/tautan-simat/:id/tolak` - wajib `alasan` (3-500 karakter).
+- Perubahan data mahasiswa Tendik (`PUT /api/mahasiswa/:id`) berjalan dalam
+  transaksi dengan penguncian baris `users`, `mahasiswa`, dan tautan provider.
+  Nama, email, NIM, dan program studi milik akun yang tertaut SIMAT ditolak
+  dengan **HTTP 409** (`tidak dapat diubah`), sedangkan `peminatan` tetap dapat
+  diperbarui.
+- Klien HTTP SIMAT membaca body secara streaming dengan batas ukuran: respons
+  sukses maksimal 512 KB (kelebihan -> `malformed`/502 dan koneksi
+  dibatalkan), body error maksimal 16 KB hanya untuk klasifikasi
+  aplikasi/gateway. Gagal membaca body (mis. timeout) dipetakan ke
+  `unavailable`/503.
 - JWT Repository memuat `authProvider` dan klaim identitas SIMAT yang hanya
   dipakai untuk tampilan. Otorisasi tetap memakai role/status dari database dan
   status akun dibaca ulang pada setiap request.
@@ -76,8 +118,20 @@ UNIRA.
 - Label **Terverifikasi SIMAT UNIRA** hanya tampil bila backend menyatakan
   `simatVerified` true untuk sesi aktif dan mode koneksi `http`. Mode mock
   ditandai **Mode Simulasi**.
+- Badge SIMAT pada daftar/dashboard mahasiswa web dan mobile mengikuti mode
+  koneksi serta sumber identitas (`identitySource`): mode `mock` selalu
+  **Mode Simulasi**; **Terverifikasi SIMAT UNIRA** hanya untuk identitas
+  snapshot SIMAT pada mode `http`; akun tertaut tanpa snapshot sah ditandai
+  **Tertaut SIMAT**; akun lokal ditandai **Akun Lokal**. Bila mode belum
+  diketahui pada identitas snapshot SIMAT, badge memakai label netral
+  **Identitas SIMAT**.
 - Overlay profil lokal tidak menimpa identitas SIMAT saat
   `identityLocked`/`simatVerified` true.
+- Dashboard Tendik menampilkan antrean **Penautan Identitas SIMAT** (filter
+  status/pencarian, paginasi, ringkasan profil SIMAT dan akun tujuan, badge
+  akun baru/lama, modal setujui/tolak dengan alasan).
+- Mobile Flutter menambahkan halaman dan ringkasan dashboard Tendik untuk
+  antrean yang sama (`GET /api/tendik/tautan-simat`, setujui, tolak).
 
 ## 2. Konfigurasi
 
@@ -132,56 +186,72 @@ Catatan keamanan:
 10. Izin pemakaian foto profil beserta header/otorisasi yang dibutuhkan untuk
     mengambil foto, serta aturan penanganan respons 403.
 
-## 4. Usulan migrasi `user_auth_providers` (BELUM dijalankan)
+## 4. Skema persisten penautan SIMAT (sudah ada di DB uji)
 
-Saat ini tautan SIMAT hanya hidup pada klaim JWT sesi. Tabel berikut diusulkan
-agar keterkaitan provider bersifat persisten dan dapat diaudit, tanpa mengubah
-role/status pengguna:
+Migrasi Drizzle `backend/drizzle/0005_perpetual_zuras.sql` (tabel
+`user_auth_providers` dan `simat_link_requests`) dan
+`backend/drizzle/0006_old_the_executioner.sql` (menambahkan kolom snapshot
+`simat_thumbnail` secara idempoten) beserta snapshot dan entri `_journal.json`
+sudah dibuat dan **hanya dijalankan pada database
+`repository_skripsi_ftunira_test`**. Database utama belum dimigrasi.
 
-```sql
-CREATE TABLE user_auth_providers (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id INT NOT NULL,
-  provider VARCHAR(32) NOT NULL,
-  provider_user_id VARCHAR(64) NOT NULL,
-  linked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  last_verified_at TIMESTAMP NULL,
-  verified_by INT NULL,
-  UNIQUE KEY uq_user_auth_provider_user (user_id, provider),
-  UNIQUE KEY uq_user_auth_provider_subject (provider, provider_user_id),
-  CONSTRAINT fk_user_auth_provider_user
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-  CONSTRAINT fk_user_auth_provider_verifier
-    FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
-);
-```
+Tabel `user_auth_providers`:
 
-Aturan pengisian yang diusulkan:
+- `id`, `user_id`, `provider`, `provider_user_id`, `linked_at`,
+  `last_verified_at`, `verified_by`.
+- Unik `(user_id, provider)` dan `(provider, provider_user_id)`.
+- FK `user_id` → `users.id` (`ON DELETE CASCADE`); `verified_by` → `users.id`
+  (`ON DELETE SET NULL`).
+
+Tabel `simat_link_requests` menyimpan antrean penautan:
+
+- Identitas SIMAT terverifikasi: `provider`, `provider_user_id` (NIM), snapshot
+  `simat_nama`, `simat_email`, `simat_program_studi`, `simat_status_akademik`,
+  dan `simat_thumbnail` (dari migrasi `0006`).
+- Target `target_user_id`, `is_new_account`, `status`
+  (`PENDING`/`APPROVED`/`REJECTED`), `requested_at`, `reviewed_by`,
+  `reviewed_at`, `reject_reason`.
+- Unik per `(provider, provider_user_id)` agar login berulang memakai ulang
+  permintaan yang sama; indeks status dan target untuk antrean Tendik.
+- Aturan "satu akun hanya satu `PENDING`" ditegakkan di dalam transaksi
+  aplikasi (penguncian baris), sehingga **tidak memerlukan migrasi tambahan
+  (`0007`)**. Unique index bersyarat MySQL tidak dipakai agar tidak mengubah
+  `0005`/`0006` dan tetap kompatibel dengan data lama.
+
+Aturan pengisian:
 
 - `provider = 'simat'`, `provider_user_id = NIM` tervalidasi.
-- Baris hanya dibuat setelah login SIMAT sukses atau setelah Tendik menyetujui
-  penautan; tidak ada backfill otomatis dari email/NIM lama.
-- `verified_by` diisi Tendik untuk penautan manual; `NULL` untuk login SIMAT
-  yang sudah terverifikasi.
-- Tidak ada perubahan pada `users.role`/`users.status`.
-- Migrasi dijalankan lewat `drizzle-kit generate` + `migrate` hanya setelah
-  persetujuan. Database utama belum disentuh.
+- Baris `user_auth_providers` hanya dibuat saat Tendik menyetujui permintaan
+  (transaksional, `verified_by` diisi Tendik). Login SIMAT berikutnya
+  memverifikasi ulang profil ke SIMAT, memperbarui `last_verified_at`, lalu
+  menerbitkan sesi.
+- Tidak ada backfill/auto-link dari email atau NIM lama.
+- Password SIMAT, access token, dan refresh token tidak pernah disimpan di
+  kolom/tabel mana pun.
+- Role/status pengguna lokal tidak diubah oleh penautan; akun baru tetap
+  melalui verifikasi Tendik.
 
 ## 5. Batasan saat ini
 
 - Mobile Flutter sudah terintegrasi untuk role **Mahasiswa** (Stage 2):
   login NIM + password lewat backend Repository, profil SIMAT, dan badge
-  verifikasi. Kaprodi/Tendik tetap memakai akun lokal.
-- Identitas SIMAT terverifikasi belum persisten di database; bila tabel
-  `user_auth_providers` disetujui, status dapat dipertahankan antar sesi.
+  verifikasi. Kaprodi/Tendik tetap memakai akun lokal; Tendik memiliki antrean
+  penautan SIMAT di web dan mobile.
+- Database utama belum menjalankan migrasi `0005_perpetual_zuras.sql`; data
+  tautan SIMAT belum ada di sana dan tidak boleh di-backfill otomatis.
 - `POST /v1/<token-path>` sudah diuji dengan kredensial asli pada lingkungan
   pengujian. `GET /v1/<profile-path>` masih 403 sehingga login berhenti dengan pesan
   "Autentikasi SIMAT berhasil, tetapi profil mahasiswa belum dapat
   diverifikasi." dan tidak menerbitkan sesi Repository.
+- Konflik email yang belum diselesaikan tetap memblokir persetujuan Tendik
+  (409) sampai akun/email dikoreksi atau permintaan ditolak; tidak ada akses
+  yang diberikan otomatis.
 
 ## 6. Pengujian
 
-```bash
+```powershell
+# Backend - WAJIB memakai DB_NAME=repository_skripsi_ftunira_test (dan koneksi
+# dari .env.web-test); saat NODE_ENV=test modul DB menolak nama database lain.
 cd backend
 npm run build
 npm run test:simat
@@ -190,23 +260,58 @@ npm test
 cd ../frontend/web
 npm run typecheck
 npm run build
+
+cd ../frontend/mobile
+flutter analyze
+flutter test
 ```
 
-Hasil terakhir: `npm run test:simat` 62/62 lulus; `npm test` 106 tes dengan
-103 lulus, 0 gagal, 3 dilewati karena fixture database uji tidak tersedia
-(bukan kegagalan). `npm run build` backend dan `npm run typecheck`/`build`
-frontend web lulus.
+Hasil terakhir (23 Desember 2026, database uji):
 
-## 7. Urutan aktivasi setelah izin diperoleh
+- Backend `npm run build` lulus.
+- `npm run test:simat` **87/87 lulus** (termasuk 16 tes integrasi
+  `test/simat-link.test.ts`: akses Tendik, konflik NIM/email, penautan akun
+  lama, akun baru, login berulang, constraint unik, validasi NIM tautan
+  persisten, deduplikasi `PENDING`, perlindungan identitas tertaut, approval
+  memakai snapshot prodi SIMAT, serta streaming/batas ukuran HTTP client).
+- `npm test` **142 tes: 140 lulus, 0 gagal, 2 dilewati** (2 tes dilewati karena
+  fixture draft/final database uji tidak tersedia; bukan kegagalan). Guard
+  database (`NODE_ENV=test` + `DB_NAME` non-test) dan fixture PDF dummy ikut
+  terverifikasi.
+- Web `npm run typecheck` dan `npm run build` lulus.
+- Mobile `flutter analyze` tanpa isu dan `flutter test` **46/46 lulus**,
+  termasuk tes API antrean/setujui/tolak tautan SIMAT dan badge mode/sumber
+  identitas.
 
-1. Isi variabel lingkungan yang telah dikonfirmasi (jangan menaruh password
-   SIMAT di file atau kode).
-2. Pastikan `SIMAT_ENABLED=false` sampai uji coba disetujui.
-3. Jalankan build dan pengujian pada database uji terpisah.
-4. Uji satu akun dengan izin pengelola, pantau log (tanpa kredensial/token).
-5. Aktifkan `SIMAT_ENABLED=true` hanya untuk lingkungan yang disetujui.
-6. Stage 2 mobile sudah tersedia untuk mahasiswa; uji dengan backend dan
-   database pengujian (lihat `frontend/mobile/README.md`).
+## 7. Rollout database utama (manual, BELUM dijalankan)
+
+Jangan menjalankan langkah ini tanpa persetujuan dan tanpa backup. Semua
+pengujian di atas hanya memakai `repository_skripsi_ftunira_test`; `backend/.env`
+utama tetap `DB_NAME=repository_skripsi_ftUnira`, `SIMAT_ENABLED=false`,
+`SIMAT_MODE=http`, `SIMAT_PHOTO_ENABLED=false`.
+
+1. Pastikan tidak ada koneksi aplikasi yang menulis ke database utama dan buat
+   backup penuh database `repository_skripsi_ftUnira` (dump/restore teruji).
+2. Konfirmasi ulang `DB_NAME` pada konfigurasi yang akan dipakai. Jangan
+   menyalin `.env.web-test` ke `.env` utama dan jangan mengubah konfigurasi
+   utama secara otomatis.
+3. Jalankan migrasi hanya ke database utama secara eksplisit setelah backup:
+   `npm run db:migrate` (atau perintah Drizzle migrate yang dipakai proyek)
+   dari `backend/`, lalu verifikasi tabel `user_auth_providers` dan
+   `simat_link_requests` (termasuk kolom `simat_thumbnail` dari `0006`) beserta
+   unique index-nya. Tidak ada migrasi `0007` yang diperlukan.
+4. Tidak perlu backfill: tautan lama sengaja tidak dibuat otomatis. Akun lama
+   tetap login lokal; penautan SIMAT dibuat melalui permintaan dan persetujuan
+   Tendik.
+5. Pertahankan `SIMAT_ENABLED=false` sampai izin tertulis dan akses
+   `GET /v1/<profile-path>` dari pengelola SIMAT tersedia. Setelah itu uji satu
+   akun terlebih dahulu, pantau log tanpa kredensial/token, baru aktifkan
+   `SIMAT_ENABLED=true` (dan `SIMAT_PHOTO_ENABLED=true` hanya bila disetujui).
+6. Rollback: hentikan aplikasi, pulihkan backup penuh bila diperlukan; tabel
+   baru tidak mengubah data lama sehingga penghapusan tabel hanya dilakukan
+   dengan persetujuan operator.
+7. Uji ulang login lokal Mahasiswa/Kaprodi/Tendik, antrean Tendik, login SIMAT
+   akun tertaut, penolakan, dan akses lintas role setelah aktivasi.
 
 ## 8. Status akses endpoint profil (12 Desember 2026)
 
